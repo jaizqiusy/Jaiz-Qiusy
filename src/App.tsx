@@ -161,9 +161,13 @@ export default function App() {
         fetchRealtimeTodayData(forceRefresh).catch(() => [])
       ]);
       
+      // Read previous cache states BEFORE updating localStorage
+      const prevDataStr = localStorage.getItem("rendemen_last_raw_data");
+      const prevDowntimeStr = localStorage.getItem("rendemen_last_downtime_data");
+      const prevRealtimeCache = localStorage.getItem("rendemen_last_realtime_data");
+
       let finalDowntime = downtimeDataRes;
       if (finalDowntime.length === 0) {
-        const prevDowntimeStr = localStorage.getItem("rendemen_last_downtime_data");
         if (prevDowntimeStr) {
           try {
             finalDowntime = JSON.parse(prevDowntimeStr);
@@ -189,10 +193,9 @@ export default function App() {
 
       let finalRealtime = realtimeRes;
       if (finalRealtime.length === 0) {
-        const prevRealtimeStr = localStorage.getItem("rendemen_last_realtime_data");
-        if (prevRealtimeStr) {
+        if (prevRealtimeCache) {
           try {
-            finalRealtime = JSON.parse(prevRealtimeStr);
+            finalRealtime = JSON.parse(prevRealtimeCache);
           } catch (_) {}
         }
       } else {
@@ -213,13 +216,8 @@ export default function App() {
       lastSyncTimeRef.current = Date.now();
 
       const currentDataStr = JSON.stringify(data);
-      const prevDataStr = localStorage.getItem("rendemen_last_raw_data");
-      
       const currentDowntimeStr = JSON.stringify(downtimeDataRes);
-      const prevDowntimeStr = localStorage.getItem("rendemen_last_downtime_data");
-
       const currentRealtimeStr = JSON.stringify(realtimeRes);
-      const prevRealtimeCache = localStorage.getItem("rendemen_last_realtime_data");
       
       const todayDateStr = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
       const lastDailyNotifDate = localStorage.getItem("rendemen_last_daily_notif_date");
@@ -242,7 +240,6 @@ export default function App() {
       }
       
       localStorage.setItem("rendemen_last_raw_data", currentDataStr);
-      localStorage.setItem("rendemen_last_downtime_data", currentDowntimeStr);
 
       const mappedHistory: Calculation[] = data.map(item => ({
         id: `sheet-${item.tanggal}-${item.mesin}-${item.input}-${item.output}`,
@@ -273,9 +270,18 @@ export default function App() {
         const merged = [...mappedHistory, ...manualEntries].sort((a, b) => b.timestamp - a.timestamp);
         
         if (merged.length > 0) {
-          const latestDate = merged[0].date.includes('T') ? merged[0].date.split('T')[0] : merged[0].date;
-          const currentHasData = merged.some(item => (item.date.includes('T') ? item.date.split('T')[0] : item.date) === selectedDateRef.current);
-          if (!currentHasData) {
+          // Cari tanggal terakhir yang memiliki data aktif (output > 0 atau input > 0)
+          const latestActive = merged.find(item => item.output > 0 || item.input > 0);
+          const latestDate = latestActive 
+            ? (latestActive.date.includes('T') ? latestActive.date.split('T')[0] : latestActive.date)
+            : (merged[0].date.includes('T') ? merged[0].date.split('T')[0] : merged[0].date);
+
+          const currentHasActiveData = merged.some(item => 
+            (item.date.includes('T') ? item.date.split('T')[0] : item.date) === selectedDateRef.current &&
+            (item.output > 0 || item.input > 0)
+          );
+
+          if (!currentHasActiveData) {
             setSelectedDate(latestDate);
           }
         }
@@ -650,10 +656,11 @@ export default function App() {
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -20 }}
           transition={{ duration: 0.2 }}
-          drag="x"
+          drag={activeTab === "realtime" || activeTab === "order" || activeTab === "analysis" ? false : "x"}
           dragConstraints={{ left: 0, right: 0 }}
           dragElastic={0.2}
           onDragEnd={(_, info) => {
+            if (activeTab === "realtime" || activeTab === "order" || activeTab === "analysis") return;
             if (info.offset.x > 100) handleSwipe(-1);
             else if (info.offset.x < -100) handleSwipe(1);
           }}

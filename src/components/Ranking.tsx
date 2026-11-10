@@ -139,9 +139,12 @@ export default function Ranking({ history }: RankingProps) {
       }
     }
 
+    const hasCalMonthData = bsRecords.some(r => r.month === calMonth && (r.input > 0 || r.output > 0 || r.utama > 0));
+    const hasCalWeekData = bsRecords.some(r => r.week === calWeek && (r.input > 0 || r.output > 0 || r.utama > 0));
+
     return {
-      currentRunningMonth: calMonth >= 1 && calMonth <= 12 ? calMonth : activeMonth,
-      currentRunningWeek: calWeek >= 1 && calWeek <= 53 ? calWeek : activeWeek
+      currentRunningMonth: hasCalMonthData ? calMonth : activeMonth,
+      currentRunningWeek: hasCalWeekData ? calWeek : activeWeek
     };
   }, [bsRecords]);
 

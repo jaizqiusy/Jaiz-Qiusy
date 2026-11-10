@@ -102,7 +102,7 @@ async function startServer() {
       for (const url of urls) {
         try {
           const response = await axios.get(url, {
-            timeout: 12000, // 12 seconds per attempt
+            timeout: 22000, // 22 seconds per attempt for large sheets
             responseType: "text",
             headers: {
               Accept: "text/csv, text/plain, */*",

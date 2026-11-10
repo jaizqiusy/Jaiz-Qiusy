@@ -160,8 +160,8 @@ export default function RealtimeToday({
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
       result = result.filter(item => 
-        item.mesin.toLowerCase().includes(q) ||
-        item.total.toString().includes(q)
+        (item.mesin && item.mesin.toLowerCase().includes(q)) ||
+        (item.total !== undefined && item.total !== null && item.total.toString().includes(q))
       );
     }
 
@@ -200,9 +200,11 @@ export default function RealtimeToday({
         valA = mA.rendLokal;
         valB = mB.rendLokal;
       } else if (sortField === "mesin") {
+        const mA = a.mesin || "";
+        const mB = b.mesin || "";
         return sortDirection === "asc"
-          ? a.mesin.localeCompare(b.mesin, undefined, { numeric: true })
-          : b.mesin.localeCompare(a.mesin, undefined, { numeric: true });
+          ? mA.localeCompare(mB, undefined, { numeric: true })
+          : mB.localeCompare(mA, undefined, { numeric: true });
       }
 
       return sortDirection === "desc" ? valB - valA : valA - valB;
@@ -586,9 +588,9 @@ export default function RealtimeToday({
                             "w-6 h-6 rounded-lg text-white font-bold text-[11px] flex items-center justify-center shrink-0",
                             isTop ? "bg-amber-500 shadow-xs" : "bg-slate-800"
                           )}>
-                            {row.mesin.replace("BS", "").replace(".", "").trim()}
+                            {(row.mesin || "").replace("BS", "").replace(".", "").trim() || "-"}
                           </span>
-                          <span className="font-bold">{row.mesin}</span>
+                          <span className="font-bold">{row.mesin || "-"}</span>
                           {isTop && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 text-[9px] font-black uppercase tracking-wider text-amber-700 bg-amber-100 rounded border border-amber-300">
                               <Award size={10} className="fill-amber-600" />
