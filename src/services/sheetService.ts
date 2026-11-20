@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 
 export interface SheetData {
   tanggal: string;
@@ -136,12 +137,11 @@ export async function fetchSheetCsvText(
         // Cache in memory
         clientCsvCache[sheetName] = { text: csvText, timestamp: Date.now() };
 
-        // Save to localStorage as offline fallback if reasonably sized (< 2MB)
-        try {
-          if (csvText.length < 2000000) {
-            localStorage.setItem(`rendemen_csv_cache_${sheetName}`, csvText);
-          }
-        } catch (_) {}
+        // Save to localStorage as offline fallback only for compact sheets (< 150KB)
+        // Never store the multi-megabyte DATABASE APPSCRIPT in localStorage
+        if (csvText.length < 150000 && sheetName !== "DATABASE APPSCRIPT") {
+          safeSetItem(`rendemen_csv_cache_${sheetName}`, csvText);
+        }
 
         return csvText;
       } catch (err: any) {
@@ -151,13 +151,11 @@ export async function fetchSheetCsvText(
     }
 
     // Fallback: load last cached CSV from localStorage if available
-    try {
-      const savedOfflineCsv = localStorage.getItem(`rendemen_csv_cache_${sheetName}`);
-      if (savedOfflineCsv && savedOfflineCsv.trim().length > 0) {
-        console.warn(`Menggunakan cache lokal tersimpan untuk sheet [${sheetName}]`);
-        return savedOfflineCsv;
-      }
-    } catch (_) {}
+    const savedOfflineCsv = safeGetItem(`rendemen_csv_cache_${sheetName}`);
+    if (savedOfflineCsv && savedOfflineCsv.trim().length > 0) {
+      console.warn(`Menggunakan cache lokal tersimpan untuk sheet [${sheetName}]`);
+      return savedOfflineCsv;
+    }
 
     if (lastError?.name === 'AbortError' || lastError?.message?.includes('aborted')) {
       throw new Error(`Koneksi ke Google Sheets timeout (${sheetName}).`);
@@ -753,7 +751,7 @@ export async function fetchRealtimeTodayData(forceRefresh: boolean = false): Pro
 
     if (!csvText || csvText.trim().length === 0) {
       // Fallback to cached realtime data from localStorage
-      const cached = localStorage.getItem("rendemen_last_realtime_data");
+      const cached = safeGetItem("rendemen_last_realtime_data");
       if (cached) {
         try {
           return JSON.parse(cached);

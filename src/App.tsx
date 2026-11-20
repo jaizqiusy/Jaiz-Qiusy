@@ -44,6 +44,13 @@ import OrderUrgent from "./components/OrderUrgent";
 import RealtimeToday from "./components/RealtimeToday";
 import RealtimeBottomBar from "./components/RealtimeBottomBar";
 import { sendWhatsAppNotification, sendDowntimeNotification } from "./services/notificationService";
+import { 
+  safeGetItem, 
+  safeSetItem, 
+  safeRemoveItem, 
+  computeDataHash, 
+  cleanupLegacyStorage 
+} from "./lib/safeStorage";
 
 export type Calculation = {
   id: string;
@@ -76,7 +83,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>("dashboard");
   const [history, setHistory] = useState<Calculation[]>(() => {
     try {
-      const saved = localStorage.getItem("rendemen_history");
+      const saved = safeGetItem("rendemen_history");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -84,7 +91,7 @@ export default function App() {
   });
   const [downtime, setDowntime] = useState<DowntimeData[]>(() => {
     try {
-      const saved = localStorage.getItem("rendemen_last_downtime_data");
+      const saved = safeGetItem("rendemen_last_downtime_data");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -92,7 +99,7 @@ export default function App() {
   });
   const [orderUrgent, setOrderUrgent] = useState<OrderUrgentData[]>(() => {
     try {
-      const saved = localStorage.getItem("rendemen_last_order_data");
+      const saved = safeGetItem("rendemen_last_order_data");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -100,7 +107,7 @@ export default function App() {
   });
   const [realtimeData, setRealtimeData] = useState<RealtimeTodayData[]>(() => {
     try {
-      const saved = localStorage.getItem("rendemen_last_realtime_data");
+      const saved = safeGetItem("rendemen_last_realtime_data");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -136,6 +143,9 @@ export default function App() {
 
   const isSyncingRef = useRef(false);
   const lastSyncTimeRef = useRef<number>(0);
+  const lastDataHashRef = useRef<string>(safeGetItem("rendemen_last_data_hash") || "");
+  const lastDowntimeHashRef = useRef<string>(safeGetItem("rendemen_last_downtime_hash") || "");
+  const lastRealtimeHashRef = useRef<string>(safeGetItem("rendemen_last_realtime_hash") || "");
 
   const handleSync = useCallback(async (isAutoRefresh = false) => {
     if (isSyncingRef.current) return;
@@ -161,10 +171,12 @@ export default function App() {
         fetchRealtimeTodayData(forceRefresh).catch(() => [])
       ]);
       
-      // Read previous cache states BEFORE updating localStorage
-      const prevDataStr = localStorage.getItem("rendemen_last_raw_data");
-      const prevDowntimeStr = localStorage.getItem("rendemen_last_downtime_data");
-      const prevRealtimeCache = localStorage.getItem("rendemen_last_realtime_data");
+      // Read previous cache states BEFORE updating storage
+      const prevDataHash = lastDataHashRef.current || safeGetItem("rendemen_last_data_hash");
+      const prevDowntimeStr = safeGetItem("rendemen_last_downtime_data");
+      const prevDowntimeHash = lastDowntimeHashRef.current || safeGetItem("rendemen_last_downtime_hash");
+      const prevRealtimeCache = safeGetItem("rendemen_last_realtime_data");
+      const prevRealtimeHash = lastRealtimeHashRef.current || safeGetItem("rendemen_last_realtime_hash");
 
       let finalDowntime = downtimeDataRes;
       if (finalDowntime.length === 0) {
@@ -174,20 +186,20 @@ export default function App() {
           } catch (_) {}
         }
       } else {
-        localStorage.setItem("rendemen_last_downtime_data", JSON.stringify(finalDowntime));
+        safeSetItem("rendemen_last_downtime_data", JSON.stringify(finalDowntime));
       }
       setDowntime(finalDowntime);
 
       let finalOrderUrgent = orderUrgentRes;
       if (finalOrderUrgent.length === 0) {
-        const prevOrderStr = localStorage.getItem("rendemen_last_order_data");
+        const prevOrderStr = safeGetItem("rendemen_last_order_data");
         if (prevOrderStr) {
           try {
             finalOrderUrgent = JSON.parse(prevOrderStr);
           } catch (_) {}
         }
       } else {
-        localStorage.setItem("rendemen_last_order_data", JSON.stringify(finalOrderUrgent));
+        safeSetItem("rendemen_last_order_data", JSON.stringify(finalOrderUrgent));
       }
       setOrderUrgent(finalOrderUrgent);
 
@@ -199,7 +211,7 @@ export default function App() {
           } catch (_) {}
         }
       } else {
-        localStorage.setItem("rendemen_last_realtime_data", JSON.stringify(finalRealtime));
+        safeSetItem("rendemen_last_realtime_data", JSON.stringify(finalRealtime));
       }
       setRealtimeData(finalRealtime);
       
@@ -215,18 +227,19 @@ export default function App() {
 
       lastSyncTimeRef.current = Date.now();
 
-      const currentDataStr = JSON.stringify(data);
-      const currentDowntimeStr = JSON.stringify(downtimeDataRes);
-      const currentRealtimeStr = JSON.stringify(realtimeRes);
+      // Compute lightweight signatures/hashes instead of saving multi-megabyte raw JSON
+      const currentDataHash = computeDataHash(data);
+      const currentDowntimeHash = computeDataHash(downtimeDataRes);
+      const currentRealtimeHash = computeDataHash(realtimeRes);
       
       const todayDateStr = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
-      const lastDailyNotifDate = localStorage.getItem("rendemen_last_daily_notif_date");
+      const lastDailyNotifDate = safeGetItem("rendemen_last_daily_notif_date");
       const currentHour = new Date().getHours();
       
       // Kirim notif harian otomatis jika auto refresh, waktu >= 19:00, dan belum dikirim hari ini
       const isDailyNotifDue = isAutoRefresh && currentHour >= 19 && lastDailyNotifDate !== todayDateStr;
 
-      if (isAutoRefresh && !isDailyNotifDue && prevDataStr === currentDataStr && prevDowntimeStr === currentDowntimeStr && prevRealtimeCache === currentRealtimeStr) {
+      if (isAutoRefresh && !isDailyNotifDue && prevDataHash === currentDataHash && prevDowntimeHash === currentDowntimeHash && prevRealtimeHash === currentRealtimeHash) {
         setLastSync(new Date().toLocaleString("id-ID", { 
           day: '2-digit', 
           month: '2-digit', 
@@ -239,7 +252,14 @@ export default function App() {
         return; // No changes detected
       }
       
-      localStorage.setItem("rendemen_last_raw_data", currentDataStr);
+      // Save compact hashes (few bytes) and purge legacy oversized raw data
+      safeSetItem("rendemen_last_data_hash", currentDataHash);
+      safeSetItem("rendemen_last_downtime_hash", currentDowntimeHash);
+      safeSetItem("rendemen_last_realtime_hash", currentRealtimeHash);
+      lastDataHashRef.current = currentDataHash;
+      lastDowntimeHashRef.current = currentDowntimeHash;
+      lastRealtimeHashRef.current = currentRealtimeHash;
+      safeRemoveItem("rendemen_last_raw_data");
 
       const mappedHistory: Calculation[] = data.map(item => ({
         id: `sheet-${item.tanggal}-${item.mesin}-${item.input}-${item.output}`,
@@ -295,13 +315,13 @@ export default function App() {
         if (isDailyNotifDue) {
           sendWhatsAppNotification(mappedHistory).catch(e => console.error("WA Notify Error:", e));
           sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
-          localStorage.setItem("rendemen_last_daily_notif_date", todayDateStr);
+          safeSetItem("rendemen_last_daily_notif_date", todayDateStr);
         } else if (currentHour >= 19) {
           // Jika ada perubahan data dan waktu sudah >= 19:00, kirim notifikasi otomatis
-          if (prevDataStr !== currentDataStr && prevDataStr !== null) {
+          if (prevDataHash !== currentDataHash && prevDataHash !== "") {
             sendWhatsAppNotification(mappedHistory).catch(e => console.error("WA Notify Error:", e));
           }
-          if (prevDowntimeStr !== currentDowntimeStr && prevDowntimeStr !== null) {
+          if (prevDowntimeHash !== currentDowntimeHash && prevDowntimeHash !== "") {
             sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
           }
         }
@@ -311,7 +331,7 @@ export default function App() {
         sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
         
         if (currentHour >= 19) {
-          localStorage.setItem("rendemen_last_daily_notif_date", todayDateStr);
+          safeSetItem("rendemen_last_daily_notif_date", todayDateStr);
         }
       }
       
@@ -380,10 +400,11 @@ export default function App() {
 
   const [lastSync, setLastSync] = useState<string | null>(null);
 
-  // Load history from localStorage on mount
+  // Load history from localStorage on mount & clean up legacy bloated keys
   useEffect(() => {
-    const saved = localStorage.getItem("rendemen_history");
-    const savedSync = localStorage.getItem("rendemen_last_sync");
+    cleanupLegacyStorage();
+    const saved = safeGetItem("rendemen_history");
+    const savedSync = safeGetItem("rendemen_last_sync");
     if (saved) {
       try {
         setHistory(JSON.parse(saved));
@@ -394,13 +415,21 @@ export default function App() {
     if (savedSync) setLastSync(savedSync);
   }, []);
 
-  // Save history to localStorage whenever it changes
+  // Save history to localStorage safely whenever it changes
   useEffect(() => {
-    localStorage.setItem("rendemen_history", JSON.stringify(history));
+    try {
+      // Keep offline cache compact (< 300KB) by saving manual entries and active records
+      const offlineHistory = history
+        .filter(item => !item.id.startsWith("sheet-") || item.output > 0 || item.input > 0)
+        .slice(0, 400);
+      safeSetItem("rendemen_history", JSON.stringify(offlineHistory));
+    } catch (e) {
+      console.warn("Storage quota handling for rendemen_history", e);
+    }
   }, [history]);
 
   useEffect(() => {
-    if (lastSync) localStorage.setItem("rendemen_last_sync", lastSync);
+    if (lastSync) safeSetItem("rendemen_last_sync", lastSync);
   }, [lastSync]);
 
   const addCalculation = (calc: Omit<Calculation, "id" | "date" | "timestamp">) => {

@@ -23,6 +23,7 @@ import PeriodicSummary from "./PeriodicSummary";
 import PerformanceCharts from "./PerformanceCharts";
 import { motion, AnimatePresence } from "motion/react";
 import { sendCustomWhatsAppNotification } from "../services/notificationService";
+import { cleanupLegacyStorage, safeRemoveItem } from "../lib/safeStorage";
 
 interface DashboardProps {
   history: Calculation[];
@@ -498,8 +499,12 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
         <button 
           onClick={() => {
             if (window.confirm("Hapus semua data lokal dan sinkronisasi ulang dari awal?")) {
-              localStorage.removeItem("rendemen_history");
-              localStorage.removeItem("rendemen_last_sync");
+              cleanupLegacyStorage();
+              safeRemoveItem("rendemen_history");
+              safeRemoveItem("rendemen_last_sync");
+              safeRemoveItem("rendemen_last_data_hash");
+              safeRemoveItem("rendemen_last_downtime_hash");
+              safeRemoveItem("rendemen_last_realtime_hash");
               window.location.reload();
             }
           }}
