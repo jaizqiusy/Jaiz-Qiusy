@@ -505,7 +505,9 @@ export default function App() {
             
             <div className="bg-white/10 px-2.5 py-1 rounded-lg border border-white/10 flex items-center justify-center backdrop-blur-sm">
               <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                {new Date(selectedDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
+                {orderUrgent.length > 0 && orderUrgent[0].todayLabel
+                  ? orderUrgent[0].todayLabel.toUpperCase()
+                  : new Date(selectedDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
               </span>
             </div>
 

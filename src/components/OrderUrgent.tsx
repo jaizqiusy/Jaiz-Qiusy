@@ -6,10 +6,14 @@ import {
   CheckCircle2, 
   ZoomIn, 
   ZoomOut, 
-  RotateCcw,
-  Download,
-  Check,
-  RefreshCw
+  RotateCcw, 
+  Download, 
+  Check, 
+  RefreshCw,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Layers
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { toJpeg } from "html-to-image";
@@ -20,6 +24,8 @@ interface OrderUrgentProps {
   lastSync: string | null;
 }
 
+type SortField = "ukuran" | "panjang" | "jo" | "target" | "h1" | "hariIni" | "realisasi" | "kurang" | "progress";
+
 export default function OrderUrgent({ orderList, selectedDate, lastSync }: OrderUrgentProps) {
   const [zoomLevel, setZoomLevel] = useState(0.93);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -28,6 +34,8 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
 
   const [searchTerm, setSearchTerm] = useState("");
   const [activeFilter, setActiveFilter] = useState<"Terkini" | "Kurang" | "Selesai" | "Semua">("Terkini");
+  const [sortField, setSortField] = useState<SortField | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   
   // Export status
   const [isExporting, setIsExporting] = useState(false);
@@ -37,7 +45,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
   const handleZoomOut = () => setZoomLevel(prev => Math.max(prev - 0.1, 0.5));
   const handleResetZoom = () => setZoomLevel(0.93);
 
-  // Multi-touch gestures (identical to Analysis component)
+  // Multi-touch gestures
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -131,7 +139,8 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
     });
   };
 
-  // Filtered lists
+
+  // Filtered lists by search term
   const searchedOrders = useMemo(() => {
     if (!searchTerm.trim()) return orderList;
     const term = searchTerm.toLowerCase();
@@ -154,51 +163,118 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
     return searchedOrders.filter(o => o.statusKekurangan >= 0 && o.totalRealisasi >= o.targetKebutuhan).length;
   }, [searchedOrders]);
 
-  const displayOrders = useMemo(() => {
-    let list = searchedOrders;
-    if (activeFilter === "Terkini") {
-      list = searchedOrders.filter(o => o.hariIni > 0 || o.hariSebelumnya > 0);
-    } else if (activeFilter === "Kurang") {
-      list = searchedOrders.filter(o => o.statusKekurangan < 0 || (o.targetKebutuhan > o.totalRealisasi));
-    } else if (activeFilter === "Selesai") {
-      list = searchedOrders.filter(o => o.statusKekurangan >= 0 && o.totalRealisasi >= o.targetKebutuhan);
+  // Handle header click sorting
+  const handleHeaderSort = (field: SortField) => {
+    if (sortField === field) {
+      if (sortDirection === "desc") {
+        setSortDirection("asc");
+      } else {
+        setSortField(null);
+        setSortDirection("desc");
+      }
+    } else {
+      setSortField(field);
+      setSortDirection("desc");
     }
+  };
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) {
+      return <ArrowUpDown size={10} className="opacity-40 inline-block ml-0.5" />;
+    }
+    return sortDirection === "desc" 
+      ? <ArrowDown size={10} className="text-indigo-900 inline-block ml-0.5 font-black" />
+      : <ArrowUp size={10} className="text-indigo-900 inline-block ml-0.5 font-black" />;
+  };
+
+  const displayOrders = useMemo(() => {
+    let list = [...searchedOrders];
+    if (activeFilter === "Terkini") {
+      list = list.filter(o => o.hariIni > 0 || o.hariSebelumnya > 0);
+    } else if (activeFilter === "Kurang") {
+      list = list.filter(o => o.statusKekurangan < 0 || (o.targetKebutuhan > o.totalRealisasi));
+    } else if (activeFilter === "Selesai") {
+      list = list.filter(o => o.statusKekurangan >= 0 && o.totalRealisasi >= o.targetKebutuhan);
+    }
+
+    if (sortField) {
+      list.sort((a, b) => {
+        let valA = 0;
+        let valB = 0;
+        if (sortField === "ukuran") {
+          return sortDirection === "asc"
+            ? a.ukuran.localeCompare(b.ukuran, undefined, { numeric: true })
+            : b.ukuran.localeCompare(a.ukuran, undefined, { numeric: true });
+        } else if (sortField === "panjang") {
+          valA = parseFloat(a.panjang) || 0;
+          valB = parseFloat(b.panjang) || 0;
+        } else if (sortField === "jo") {
+          return sortDirection === "asc"
+            ? a.jo.localeCompare(b.jo)
+            : b.jo.localeCompare(a.jo);
+        } else if (sortField === "target") {
+          valA = a.targetKebutuhan;
+          valB = b.targetKebutuhan;
+        } else if (sortField === "h1") {
+          valA = a.hariSebelumnya;
+          valB = b.hariSebelumnya;
+        } else if (sortField === "hariIni") {
+          valA = a.hariIni;
+          valB = b.hariIni;
+        } else if (sortField === "realisasi") {
+          valA = a.totalRealisasi;
+          valB = b.totalRealisasi;
+        } else if (sortField === "kurang") {
+          const defA = a.statusKekurangan < 0 ? Math.abs(a.statusKekurangan) : Math.max(0, a.targetKebutuhan - a.totalRealisasi);
+          const defB = b.statusKekurangan < 0 ? Math.abs(b.statusKekurangan) : Math.max(0, b.targetKebutuhan - b.totalRealisasi);
+          valA = defA;
+          valB = defB;
+        } else if (sortField === "progress") {
+          valA = a.progress;
+          valB = b.progress;
+        }
+        return sortDirection === "desc" ? valB - valA : valA - valB;
+      });
+    }
+
     return list;
-  }, [searchedOrders, activeFilter]);
+  }, [searchedOrders, activeFilter, sortField, sortDirection]);
 
   // Orders specifically for export (Data Terkini priority)
   const exportOrders = useMemo(() => {
-    // If the user filtered by Terkini or display has items, use displayOrders
     if (displayOrders.length > 0) return displayOrders;
-    // Otherwise fallback to orders with production
     const terkini = orderList.filter(o => o.hariIni > 0 || o.hariSebelumnya > 0);
     return terkini.length > 0 ? terkini : orderList;
   }, [displayOrders, orderList]);
 
   // Aggregate totals for export footer
   const exportTotals = useMemo(() => {
-    const target = exportOrders.reduce((s, o) => s + o.targetKebutuhan, 0);
-    const realisasi = exportOrders.reduce((s, o) => s + o.totalRealisasi, 0);
+    const target = exportOrders.reduce((s, o) => s + (o.targetKebutuhan || 0), 0);
+    const realisasi = exportOrders.reduce((s, o) => s + (o.totalRealisasi || 0), 0);
+    const h1 = exportOrders.reduce((s, o) => s + (o.hariSebelumnya || 0), 0);
+    const hariIni = exportOrders.reduce((s, o) => s + (o.hariIni || 0), 0);
     const kurang = exportOrders.reduce((s, o) => {
       if (o.statusKekurangan < 0) return s + Math.abs(o.statusKekurangan);
       if (o.targetKebutuhan > o.totalRealisasi) return s + (o.targetKebutuhan - o.totalRealisasi);
       return s;
     }, 0);
     const progress = target > 0 ? (realisasi / target) * 100 : 0;
-    return { target, realisasi, kurang, progress };
+    return { target, realisasi, h1, hariIni, kurang, progress };
   }, [exportOrders]);
 
   // Aggregate totals for on-screen table footer
   const displayTotals = useMemo(() => {
-    const target = displayOrders.reduce((s, o) => s + o.targetKebutuhan, 0);
-    const realisasi = displayOrders.reduce((s, o) => s + o.totalRealisasi, 0);
+    const target = displayOrders.reduce((s, o) => s + (o.targetKebutuhan || 0), 0);
+    const realisasi = displayOrders.reduce((s, o) => s + (o.totalRealisasi || 0), 0);
+    const h1 = displayOrders.reduce((s, o) => s + (o.hariSebelumnya || 0), 0);
+    const hariIni = displayOrders.reduce((s, o) => s + (o.hariIni || 0), 0);
     const kurang = displayOrders.reduce((s, o) => {
       if (o.statusKekurangan < 0) return s + Math.abs(o.statusKekurangan);
       if (o.targetKebutuhan > o.totalRealisasi) return s + (o.targetKebutuhan - o.totalRealisasi);
       return s;
     }, 0);
     const progress = target > 0 ? (realisasi / target) * 100 : 0;
-    return { target, realisasi, kurang, progress };
+    return { target, realisasi, h1, hariIni, kurang, progress };
   }, [displayOrders]);
 
   // Fallback Canvas Export
@@ -319,6 +395,8 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
     ctx.font = "bold 11px sans-serif";
     ctx.fillText("TOTAL KESELURUHAN", 30, currentY + 27);
     ctx.fillText(`Target: ${formatNum(exportTotals.target)}`, colX[4], currentY + 27);
+    ctx.fillText(`H-1: ${formatNum(exportTotals.h1)}`, colX[5], currentY + 27);
+    ctx.fillText(`Hari Ini: ${formatNum(exportTotals.hariIni)}`, colX[6], currentY + 27);
     ctx.fillText(`Hasil: ${formatNum(exportTotals.realisasi)}`, colX[7], currentY + 27);
     ctx.fillText(`Kurang: ${formatNum(exportTotals.kurang)}`, colX[8], currentY + 27);
     ctx.fillText(`Capaian: ${formatNum(exportTotals.progress, 1)}%`, colX[9] - 15, currentY + 27);
@@ -382,18 +460,20 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
 
   return (
     <div className="flex-1 flex flex-col min-h-0 h-full space-y-2 pb-1" ref={containerRef}>
+
       {/* Skala Tampilan / Zoom Card with Download JPG button in top-right corner */}
-      <div className="flex items-center justify-between px-2 py-1 shrink-0 bg-white/40 rounded-xl border border-white/50 shadow-sm">
-        <span className="text-[10px] font-black text-indigo-800 uppercase tracking-wider">
-          Skala Tampilan / Zoom
+      <div className="flex items-center justify-between px-2 py-1 shrink-0 bg-white/50 rounded-xl border border-white/60 shadow-xs">
+        <span className="text-[10px] font-black text-indigo-900 uppercase tracking-wider flex items-center gap-1">
+          <Layers size={11} className="text-indigo-600" />
+          <span>Skala Tampilan</span>
         </span>
         
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="flex bg-white/60 backdrop-blur-md rounded-lg p-0.5 border border-indigo-200/50 overflow-hidden shadow-sm items-center">
+          <div className="flex bg-white/70 backdrop-blur-md rounded-lg p-0.5 border border-indigo-200/60 overflow-hidden shadow-xs items-center">
             <button 
               onClick={handleZoomOut}
-              className="p-1 hover:bg-indigo-100/50 text-indigo-950 transition-all active:scale-95 rounded"
-              title="Zoom Out"
+              className="p-1 hover:bg-indigo-100/60 text-indigo-950 transition-all active:scale-95 rounded"
+              title="Perkecil Tampilan"
             >
               <ZoomOut size={12} />
             </button>
@@ -406,8 +486,8 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
             <div className="w-px bg-indigo-200/40 self-stretch my-1" />
             <button 
               onClick={handleZoomIn}
-              className="p-1 hover:bg-indigo-100/50 text-indigo-950 transition-all active:scale-95 rounded"
-              title="Zoom In"
+              className="p-1 hover:bg-indigo-100/60 text-indigo-950 transition-all active:scale-95 rounded"
+              title="Perbesar Tampilan"
             >
               <ZoomIn size={12} />
             </button>
@@ -415,29 +495,30 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
 
           <button 
             onClick={handleResetZoom}
-            className="p-1.5 bg-white/60 backdrop-blur-md rounded-lg border border-indigo-200/50 text-indigo-950 hover:bg-white/80 transition-all shadow-sm active:scale-95"
-            title="Reset Zoom"
+            className="p-1.5 bg-white/70 backdrop-blur-md rounded-lg border border-indigo-200/60 text-indigo-950 hover:bg-white transition-all shadow-xs active:scale-95"
+            title="Reset Skala"
           >
             <RotateCcw size={10} />
           </button>
 
-          {/* Download JPG Symbol Button (Proportional symbol in top-right corner) */}
+          {/* Download JPG Symbol Button */}
           <button 
             onClick={downloadJpg}
             disabled={isExporting}
             className={cn(
-              "p-1.5 bg-white/60 backdrop-blur-md rounded-lg border border-indigo-200/50 text-indigo-950 hover:bg-white/80 transition-all shadow-sm flex items-center justify-center active:scale-95 disabled:opacity-50",
-              exportSuccess && "bg-emerald-100/80 text-emerald-800 border-emerald-300"
+              "px-2 py-1.5 bg-indigo-900 text-white rounded-lg text-[10px] font-bold hover:bg-indigo-800 transition-all shadow-xs flex items-center gap-1 active:scale-95 disabled:opacity-50",
+              exportSuccess && "bg-emerald-700 text-white"
             )}
-            title="Download JPG (Data Terkini)"
+            title="Download Laporan JPG"
           >
             {isExporting ? (
-              <RefreshCw size={11} className="animate-spin text-indigo-700" />
+              <RefreshCw size={11} className="animate-spin text-white" />
             ) : exportSuccess ? (
-              <Check size={11} className="text-emerald-700 stroke-[3]" />
+              <Check size={11} className="text-white stroke-[3]" />
             ) : (
-              <Download size={11} className="text-indigo-950" />
+              <Download size={11} className="text-white" />
             )}
+            <span className="hidden sm:inline">{exportSuccess ? "Tersimpan" : "Unduh JPG"}</span>
           </button>
         </div>
       </div>
@@ -451,7 +532,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
             placeholder="Cari Ukuran, Panjang, atau JO..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-7 pr-3 py-1 bg-white/60 backdrop-blur-sm border border-indigo-200/60 rounded-xl text-[11px] font-medium text-indigo-950 placeholder:text-indigo-400/80 focus:outline-none focus:bg-white focus:border-indigo-400 shadow-sm transition-all"
+            className="w-full pl-7 pr-3 py-1 bg-white/70 backdrop-blur-sm border border-indigo-200/70 rounded-xl text-[11px] font-medium text-indigo-950 placeholder:text-indigo-400/80 focus:outline-none focus:bg-white focus:border-indigo-500 shadow-xs transition-all"
           />
         </div>
 
@@ -460,46 +541,70 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
           <button
             onClick={() => setActiveFilter("Terkini")}
             className={cn(
-              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-sm border",
+              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-xs border flex items-center gap-1",
               activeFilter === "Terkini"
                 ? "bg-indigo-900 text-white border-indigo-900 shadow-indigo-900/20"
-                : "bg-white/50 text-indigo-900 border-white/60 hover:bg-white/80"
+                : "bg-white/60 text-indigo-900 border-indigo-100 hover:bg-white"
             )}
           >
-            Terkini ({countTerkini})
+            <span>Terkini</span>
+            <span className={cn(
+              "px-1.5 py-0.2 rounded-full text-[8.5px] font-mono",
+              activeFilter === "Terkini" ? "bg-white/20 text-white" : "bg-indigo-100 text-indigo-900 font-bold"
+            )}>
+              {countTerkini}
+            </span>
           </button>
           <button
             onClick={() => setActiveFilter("Kurang")}
             className={cn(
-              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-sm border",
+              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-xs border flex items-center gap-1",
               activeFilter === "Kurang"
                 ? "bg-rose-700 text-white border-rose-700 shadow-rose-700/20"
-                : "bg-white/50 text-rose-700 border-white/60 hover:bg-white/80"
+                : "bg-white/60 text-rose-700 border-rose-100 hover:bg-white"
             )}
           >
-            Kurang ({countKurang})
+            <span>Kurang</span>
+            <span className={cn(
+              "px-1.5 py-0.2 rounded-full text-[8.5px] font-mono",
+              activeFilter === "Kurang" ? "bg-white/20 text-white" : "bg-rose-100 text-rose-800 font-bold"
+            )}>
+              {countKurang}
+            </span>
           </button>
           <button
             onClick={() => setActiveFilter("Selesai")}
             className={cn(
-              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-sm border",
+              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-xs border flex items-center gap-1",
               activeFilter === "Selesai"
                 ? "bg-emerald-700 text-white border-emerald-700 shadow-emerald-700/20"
-                : "bg-white/50 text-emerald-700 border-white/60 hover:bg-white/80"
+                : "bg-white/60 text-emerald-700 border-emerald-100 hover:bg-white"
             )}
           >
-            Selesai ({countSelesai})
+            <span>Selesai</span>
+            <span className={cn(
+              "px-1.5 py-0.2 rounded-full text-[8.5px] font-mono",
+              activeFilter === "Selesai" ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800 font-bold"
+            )}>
+              {countSelesai}
+            </span>
           </button>
           <button
             onClick={() => setActiveFilter("Semua")}
             className={cn(
-              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-sm border",
+              "px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all whitespace-nowrap shadow-xs border flex items-center gap-1",
               activeFilter === "Semua"
                 ? "bg-indigo-900 text-white border-indigo-900 shadow-indigo-900/20"
-                : "bg-white/50 text-indigo-900 border-white/60 hover:bg-white/80"
+                : "bg-white/60 text-indigo-900 border-indigo-100 hover:bg-white"
             )}
           >
-            Semua ({searchedOrders.length})
+            <span>Semua</span>
+            <span className={cn(
+              "px-1.5 py-0.2 rounded-full text-[8.5px] font-mono",
+              activeFilter === "Semua" ? "bg-white/20 text-white" : "bg-indigo-100 text-indigo-900 font-bold"
+            )}>
+              {searchedOrders.length}
+            </span>
           </button>
         </div>
       </div>
@@ -510,37 +615,104 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
         className="transition-all duration-300 origin-top flex-1 flex flex-col min-h-0 justify-between gap-2"
       >
         {displayOrders.length === 0 ? (
-          <div className="py-16 text-center bg-gradient-to-br from-blue-100 via-indigo-100 to-purple-200 rounded-2xl border border-white/60 shadow-md">
-            <AlertCircle className="mx-auto text-indigo-400 mb-2" size={40} />
+          <div className="py-14 text-center bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-100 rounded-2xl border border-white/80 shadow-sm">
+            <AlertCircle className="mx-auto text-indigo-400 mb-2" size={36} />
             <p className="text-xs font-black text-indigo-900 uppercase tracking-wider">Tidak ada data order ditemukan</p>
             <p className="text-[10px] font-bold text-indigo-600 mt-1">Coba sesuaikan filter atau kata kunci pencarian Anda</p>
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0 justify-between gap-2">
             {/* Detailed Order Status Table */}
-            <div className="bg-gradient-to-br from-blue-100 via-indigo-100 to-purple-200 rounded-2xl border border-white/60 overflow-hidden shadow-md flex-1 flex flex-col min-h-0">
+            <div className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-100 rounded-2xl border border-white/70 overflow-hidden shadow-md flex-1 flex flex-col min-h-0">
               <div className="overflow-auto flex-1">
                 <table className="w-full text-left border-collapse whitespace-nowrap">
-                  <thead className="sticky top-0 bg-[#e0e7ff] z-10">
-                    <tr className="bg-white/40 text-[9.5px] font-black text-indigo-800 uppercase tracking-wider border-b border-indigo-200">
-                      <th className="px-2.5 py-2 border-r border-indigo-200/60">Ukuran</th>
-                      <th className="px-2 py-2 text-center border-r border-indigo-200/60">Panjang</th>
-                      <th className="px-2 py-2 text-center border-r border-indigo-200/60">JO</th>
-                      <th className="px-2.5 py-2 text-center border-r border-indigo-200/60">Target</th>
-                      <th className="px-2 py-2 text-center border-r border-indigo-200/60">
-                        <div className="leading-tight">H-1</div>
-                        <div className="text-[7.5px] text-cyan-800 font-bold opacity-80">{yesterdayLabel}</div>
+                  <thead className="sticky top-0 bg-[#e0e7ff] z-10 select-none shadow-xs">
+                    <tr className="bg-white/50 text-[9.5px] font-black text-indigo-900 uppercase tracking-wider border-b border-indigo-200">
+                      {/* Ukuran */}
+                      <th 
+                        onClick={() => handleHeaderSort("ukuran")}
+                        className="px-2.5 py-2 border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title="Urutkan berdasarkan Ukuran"
+                      >
+                        Ukuran {renderSortIcon("ukuran")}
                       </th>
-                      <th className="px-2 py-2 text-center border-r border-indigo-200/60">
-                        <div className="leading-tight">Hari Ini</div>
-                        <div className="text-[7.5px] text-indigo-800 font-bold opacity-80">{todayLabel}</div>
+
+                      {/* Panjang */}
+                      <th 
+                        onClick={() => handleHeaderSort("panjang")}
+                        className="px-2 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title="Urutkan berdasarkan Panjang"
+                      >
+                        Panjang {renderSortIcon("panjang")}
                       </th>
-                      <th className="px-2.5 py-2 text-center border-r border-indigo-200/60">Realisasi</th>
-                      <th className="px-2.5 py-2 text-center border-r border-indigo-200/60">Status</th>
-                      <th className="px-2.5 py-2 text-center">Progress</th>
+
+                      {/* JO */}
+                      <th 
+                        onClick={() => handleHeaderSort("jo")}
+                        className="px-2 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title="Urutkan berdasarkan No JO"
+                      >
+                        JO {renderSortIcon("jo")}
+                      </th>
+
+                      {/* Target */}
+                      <th 
+                        onClick={() => handleHeaderSort("target")}
+                        className="px-2.5 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors text-blue-900"
+                        title="Urutkan berdasarkan Target Kebutuhan"
+                      >
+                        Target {renderSortIcon("target")}
+                      </th>
+
+                      {/* H-1 */}
+                      <th 
+                        onClick={() => handleHeaderSort("h1")}
+                        className="px-2 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title={`Urutkan Produksi ${yesterdayLabel}`}
+                      >
+                        <div className="leading-tight text-cyan-900">H-1 {renderSortIcon("h1")}</div>
+                        <div className="text-[7.5px] text-cyan-700 font-bold opacity-90">{yesterdayLabel}</div>
+                      </th>
+
+                      {/* Hari Ini */}
+                      <th 
+                        onClick={() => handleHeaderSort("hariIni")}
+                        className="px-2 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title={`Urutkan Produksi ${todayLabel}`}
+                      >
+                        <div className="leading-tight text-emerald-900">Hari Ini {renderSortIcon("hariIni")}</div>
+                        <div className="text-[7.5px] text-emerald-700 font-bold opacity-90">{todayLabel}</div>
+                      </th>
+
+                      {/* Realisasi */}
+                      <th 
+                        onClick={() => handleHeaderSort("realisasi")}
+                        className="px-2.5 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors text-emerald-900"
+                        title="Urutkan Total Realisasi"
+                      >
+                        Realisasi {renderSortIcon("realisasi")}
+                      </th>
+
+                      {/* Status */}
+                      <th 
+                        onClick={() => handleHeaderSort("kurang")}
+                        className="px-2.5 py-2 text-center border-r border-indigo-200/60 cursor-pointer hover:bg-white/80 transition-colors"
+                        title="Urutkan Status / Kekurangan"
+                      >
+                        Status {renderSortIcon("kurang")}
+                      </th>
+
+                      {/* Progress */}
+                      <th 
+                        onClick={() => handleHeaderSort("progress")}
+                        className="px-2.5 py-2 text-center cursor-pointer hover:bg-white/80 transition-colors"
+                        title="Urutkan Persentase Capaian"
+                      >
+                        Progress {renderSortIcon("progress")}
+                      </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-indigo-200/60">
+                  <tbody className="divide-y divide-indigo-200/50">
                     {displayOrders.map((order, idx) => {
                       const isDeficit = order.statusKekurangan < 0 || (order.targetKebutuhan > order.totalRealisasi);
                       const deficitQty = order.statusKekurangan < 0 
@@ -548,39 +720,44 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                         : Math.max(0, order.targetKebutuhan - order.totalRealisasi);
 
                       return (
-                        <tr key={idx} className="hover:bg-white/40 transition-colors">
+                        <tr key={order.ukuran + order.jo + idx} className="hover:bg-white/50 transition-colors">
                           {/* Ukuran */}
                           <td className="px-2.5 py-1.5 border-r border-indigo-200/60">
                             <div className="flex items-center gap-1.5">
                               <span 
                                 className={cn(
-                                  "w-1.5 h-1.5 rounded-full shrink-0 shadow-xs",
+                                  "w-2 h-2 rounded-full shrink-0 shadow-xs",
                                   isDeficit ? "bg-rose-500 ring-2 ring-rose-300/50" : "bg-emerald-500 ring-2 ring-emerald-300/50"
                                 )} 
                               />
-                              <span className="text-[12.5px] font-black text-indigo-950 uppercase tracking-tight leading-none">
+                              <span className="text-[12px] font-black text-indigo-950 uppercase tracking-tight leading-none">
                                 {order.ukuran}
                               </span>
+                              {order.finishGood && (
+                                <span className="text-[8px] font-bold px-1 py-0.2 rounded bg-indigo-100 text-indigo-700 border border-indigo-200 uppercase font-mono">
+                                  {order.finishGood}
+                                </span>
+                              )}
                             </div>
                           </td>
 
                           {/* Panjang */}
                           <td className="px-2 py-1.5 text-center border-r border-indigo-200/60">
-                            <span className="text-[11.5px] font-bold text-indigo-950/80 font-mono">
+                            <span className="text-[11px] font-bold text-indigo-950/80 font-mono">
                               {order.panjang}
                             </span>
                           </td>
 
                           {/* JO */}
                           <td className="px-2 py-1.5 text-center border-r border-indigo-200/60">
-                            <span className="bg-white/60 text-indigo-950 font-bold px-1.5 py-0.5 rounded text-[10px] border border-indigo-200/60 font-mono tracking-tight">
+                            <span className="bg-white/70 text-indigo-950 font-bold px-1.5 py-0.5 rounded text-[10px] border border-indigo-200/60 font-mono tracking-tight">
                               {order.jo || "-"}
                             </span>
                           </td>
 
                           {/* Target */}
                           <td className="px-2.5 py-1.5 text-center border-r border-indigo-200/60">
-                            <span className="text-[13.5px] font-black text-blue-700 tracking-tighter">
+                            <span className="text-[13px] font-black text-blue-700 tracking-tighter">
                               {formatNum(order.targetKebutuhan)}
                             </span>
                             <span className="text-[8px] font-bold text-indigo-500/80 ml-0.5 uppercase">
@@ -589,30 +766,30 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                           </td>
 
                           {/* 1 Hari Sebelumnya */}
-                          <td className="px-2 py-1.5 text-center border-r border-indigo-200/60">
+                          <td className="px-2 py-1.5 text-center border-r border-indigo-200/60 bg-cyan-50/20">
                             {order.hariSebelumnya > 0 ? (
-                              <span className="text-[12.5px] font-black text-cyan-800 tracking-tighter">
+                              <span className="text-[12px] font-black text-cyan-800 tracking-tighter">
                                 {formatNum(order.hariSebelumnya)}
                               </span>
                             ) : (
-                              <span className="text-[11px] font-bold text-indigo-300">-</span>
+                              <span className="text-[10px] font-bold text-indigo-300">-</span>
                             )}
                           </td>
 
                           {/* Hari Ini */}
-                          <td className="px-2 py-1.5 text-center border-r border-indigo-200/60">
+                          <td className="px-2 py-1.5 text-center border-r border-indigo-200/60 bg-emerald-50/20">
                             {order.hariIni > 0 ? (
-                              <span className="text-[12.5px] font-black text-emerald-700 tracking-tighter">
+                              <span className="text-[12px] font-black text-emerald-700 tracking-tighter">
                                 {formatNum(order.hariIni)}
                               </span>
                             ) : (
-                              <span className="text-[11px] font-bold text-indigo-300">-</span>
+                              <span className="text-[10px] font-bold text-indigo-300">-</span>
                             )}
                           </td>
 
                           {/* Total Realisasi */}
-                          <td className="px-2.5 py-1.5 text-center border-r border-indigo-200/60">
-                            <span className="text-[13.5px] font-black text-emerald-700 tracking-tighter">
+                          <td className="px-2.5 py-1.5 text-center border-r border-indigo-200/60 bg-emerald-50/30">
+                            <span className="text-[13px] font-black text-emerald-800 tracking-tighter">
                               {formatNum(order.totalRealisasi)}
                             </span>
                             <span className="text-[8px] font-bold text-emerald-600/80 ml-0.5 uppercase">
@@ -623,13 +800,13 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                           {/* Status & Kekurangan */}
                           <td className="px-2.5 py-1.5 text-center border-r border-indigo-200/60">
                             {isDeficit ? (
-                              <span className="inline-flex items-center gap-1 bg-rose-500/10 text-rose-700 border border-rose-200/70 px-2 py-0.5 rounded-md text-[10.5px] font-black tracking-tight whitespace-nowrap shadow-xs">
-                                <AlertCircle size={10.5} className="text-rose-500 shrink-0" />
+                              <span className="inline-flex items-center gap-1 bg-rose-500/10 text-rose-700 border border-rose-200/80 px-2 py-0.5 rounded-md text-[10px] font-black tracking-tight whitespace-nowrap shadow-xs">
+                                <AlertCircle size={10} className="text-rose-500 shrink-0" />
                                 Kurang {formatNum(deficitQty)}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-700 border border-emerald-200/70 px-2 py-0.5 rounded-md text-[10.5px] font-black tracking-tight whitespace-nowrap shadow-xs">
-                                <CheckCircle2 size={10.5} className="text-emerald-600 shrink-0" />
+                              <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-700 border border-emerald-200/80 px-2 py-0.5 rounded-md text-[10px] font-black tracking-tight whitespace-nowrap shadow-xs">
+                                <CheckCircle2 size={10} className="text-emerald-600 shrink-0" />
                                 Selesai
                               </span>
                             )}
@@ -638,7 +815,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                           {/* Progress */}
                           <td className="px-2.5 py-1.5 text-center">
                             <div className="inline-flex flex-col items-center justify-center min-w-[48px]">
-                              <span className="text-[12px] font-black text-indigo-950 font-mono leading-none mb-1">
+                              <span className="text-[11.5px] font-black text-indigo-950 font-mono leading-none mb-1">
                                 {Math.round(order.progress)}%
                               </span>
                               <div className="w-12 h-1.5 bg-indigo-200/60 rounded-full overflow-hidden">
@@ -650,7 +827,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                                       : order.progress >= 50 
                                       ? "bg-blue-600" 
                                       : "bg-rose-500"
-                                  )}
+                                  )} 
                                   style={{ width: `${Math.min(100, Math.max(0, order.progress))}%` }}
                                 />
                               </div>
@@ -663,15 +840,18 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                   <tfoot className="sticky bottom-0 bg-[#e0e7ff] font-black text-[10.5px] text-indigo-950 border-t-2 border-indigo-300 z-10 shadow-sm">
                     <tr>
                       <td colSpan={3} className="px-2.5 py-2 text-right uppercase tracking-wider border-r border-indigo-200/60">
-                        Total ({displayOrders.length} Order)
+                        TOTAL ({displayOrders.length} Order)
                       </td>
-                      <td className="px-2.5 py-2 text-center border-r border-indigo-200/60 text-blue-800">
+                      <td className="px-2.5 py-2 text-center border-r border-indigo-200/60 text-blue-800 font-mono">
                         {formatNum(displayTotals.target, 1)}
                       </td>
-                      <td colSpan={2} className="px-2 py-2 text-center border-r border-indigo-200/60 text-indigo-400">
-                        -
+                      <td className="px-2 py-2 text-center border-r border-indigo-200/60 text-cyan-800 font-mono">
+                        {displayTotals.h1 > 0 ? formatNum(displayTotals.h1, 1) : "-"}
                       </td>
-                      <td className="px-2.5 py-2 text-center border-r border-indigo-200/60 text-emerald-800">
+                      <td className="px-2 py-2 text-center border-r border-indigo-200/60 text-emerald-800 font-mono">
+                        {displayTotals.hariIni > 0 ? formatNum(displayTotals.hariIni, 1) : "-"}
+                      </td>
+                      <td className="px-2.5 py-2 text-center border-r border-indigo-200/60 text-emerald-800 font-mono">
                         {formatNum(displayTotals.realisasi, 1)}
                       </td>
                       <td className="px-2.5 py-2 text-center border-r border-indigo-200/60 text-rose-700">
@@ -747,6 +927,11 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                     </td>
                     <td className="py-2 px-3 font-black text-indigo-950 uppercase border-r border-slate-100">
                       {o.ukuran}
+                      {o.finishGood && (
+                        <span className="text-[9px] font-bold ml-1.5 px-1 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {o.finishGood}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-center font-mono font-bold text-slate-700 border-r border-slate-100">
                       {o.panjang}
@@ -790,19 +975,22 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
                 <td colSpan={4} className="py-2.5 px-3 text-right uppercase tracking-wider">
                   TOTAL KESELURUHAN ({exportOrders.length} ITEM):
                 </td>
-                <td className="py-2.5 px-3 text-right text-blue-800">
+                <td className="py-2.5 px-3 text-right text-blue-800 font-mono">
                   {formatNum(exportTotals.target, 1)}
                 </td>
-                <td colSpan={2} className="py-2.5 px-3 text-center text-slate-500 text-[10px]">
-                  -
+                <td className="py-2.5 px-3 text-right text-cyan-800 font-mono">
+                  {exportTotals.h1 > 0 ? formatNum(exportTotals.h1, 1) : "-"}
                 </td>
-                <td className="py-2.5 px-3 text-right text-emerald-800">
+                <td className="py-2.5 px-3 text-right text-emerald-800 font-mono">
+                  {exportTotals.hariIni > 0 ? formatNum(exportTotals.hariIni, 1) : "-"}
+                </td>
+                <td className="py-2.5 px-3 text-right text-emerald-800 font-mono">
                   {formatNum(exportTotals.realisasi, 1)}
                 </td>
                 <td className="py-2.5 px-3 text-center text-rose-700">
-                  Kurang {formatNum(exportTotals.kurang, 1)}
+                  {exportTotals.kurang > 0 ? `Kurang ${formatNum(exportTotals.kurang, 1)}` : "Selesai"}
                 </td>
-                <td className="py-2.5 px-3 text-center text-indigo-900">
+                <td className="py-2.5 px-3 text-center text-indigo-900 font-mono">
                   {formatNum(exportTotals.progress, 1)}%
                 </td>
               </tr>

@@ -45,6 +45,7 @@ export interface OrderUrgentData {
   progress: number;
   todayLabel?: string;
   yesterdayLabel?: string;
+  finishGood?: string;
 }
 
 export interface OperatorData {
@@ -489,13 +490,28 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
         skipEmptyLines: true,
         complete: (results) => {
           const rawData = results.data as any[][];
-          if (rawData.length < 3) {
+          if (rawData.length < 2) {
             resolve([]);
             return;
           }
 
-          const headers = rawData[1];
-          const dataRows = rawData.slice(2);
+          // Dynamically detect header row (usually row 0 in current sheet, or row 1)
+          let headerRowIdx = 0;
+          for (let i = 0; i < Math.min(5, rawData.length); i++) {
+            const row = rawData[i];
+            if (row && Array.isArray(row)) {
+              const hasDateCol = row.some(cell => typeof cell === "string" && /^\d{2}\s+[A-Za-z]{3}\s+\d{2}$/.test(cell.trim()));
+              const hasUkuran = row.some(cell => typeof cell === "string" && cell.trim().toLowerCase() === "ukuran");
+              if (hasDateCol || hasUkuran) {
+                headerRowIdx = i;
+                break;
+              }
+            }
+          }
+
+          const rawHeaders = rawData[headerRowIdx] || [];
+          const headers = rawHeaders.map(h => (h !== undefined && h !== null ? String(h).trim() : ""));
+          const dataRows = rawData.slice(headerRowIdx + 1);
 
           const parseNumber = (val: any): number => {
             if (val === null || val === undefined || val === "") return 0;
@@ -505,116 +521,138 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
             return isNaN(num) ? 0 : num;
           };
 
-          // Find all available date columns in headers
-          const dateCols: { idx: number; label: string }[] = [];
+          const findCol = (predicate: (h: string) => boolean, fallback: number) => {
+            const idx = headers.findIndex(h => predicate(h.toLowerCase()));
+            return idx !== -1 ? idx : fallback;
+          };
+
+          const ukuranColIdx = findCol(h => h.includes("ukuran"), 1);
+          const panjangColIdx = findCol(h => h.includes("panjang"), 2);
+          const joColIdx = findCol(h => h === "jo" || h.includes("jo"), 3);
+          const targetColIdx = findCol(h => h.includes("target") || h.includes("kebutuhan"), 4);
+          const satuanColIdx = findCol(h => h === "satuan", 23);
+          const fgColIdx = findCol(h => h === "fg" || h.includes("finish"), 24);
+
+          // Find all available date columns and their active production counts
+          const dateCols: { idx: number; label: string; activeCount: number }[] = [];
           headers.forEach((h, idx) => {
             if (typeof h === "string") {
               const trimmed = h.trim();
               if (/^\d{2}\s+[A-Za-z]{3}\s+\d{2}$/.test(trimmed)) {
-                dateCols.push({ idx, label: trimmed });
+                let activeCount = 0;
+                dataRows.forEach(r => {
+                  if (r && parseNumber(r[idx]) > 0) activeCount++;
+                });
+                dateCols.push({ idx, label: trimmed, activeCount });
               }
             }
           });
 
-          // Format selectedDate (e.g. 2026-09-04) to DD MMM YY (e.g. 04 Sep 26)
-          let todayStr = "";
-          let yesterdayStr = "";
+          // Date formatting helper (DD MMM YY, e.g. 10 Dec 26)
+          const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+          const formatToSheet = (d: Date) => {
+            const day = String(d.getDate()).padStart(2, "0");
+            const month = months[d.getMonth()];
+            const year = String(d.getFullYear()).slice(-2);
+            return `${day} ${month} ${year}`;
+          };
+
+          let formattedSelected = "";
           try {
             const parts = selectedDateStr.split("-").map(Number);
             const dateObj = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
-            const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-            const formatToSheet = (d: Date) => {
-              const day = String(d.getDate()).padStart(2, "0");
-              const month = months[d.getMonth()];
-              const year = String(d.getFullYear()).slice(-2);
-              return `${day} ${month} ${year}`;
-            };
-            todayStr = formatToSheet(dateObj);
-            const yest = new Date(dateObj);
-            yest.setDate(yest.getDate() - 1);
-            yesterdayStr = formatToSheet(yest);
+            formattedSelected = formatToSheet(dateObj);
           } catch (_) {}
 
+          const realTodayStr = formatToSheet(new Date());
+
           let todayIdx = -1;
+          let activeTodayLabel = "";
           let yesterdayIdx = -1;
-          let activeTodayLabel = todayStr;
-          let activeYesterdayLabel = yesterdayStr;
+          let activeYesterdayLabel = "";
 
-          if (todayStr) {
-            todayIdx = headers.findIndex(h => typeof h === "string" && h.trim().toLowerCase() === todayStr.toLowerCase());
-          }
-          if (yesterdayStr) {
-            yesterdayIdx = headers.findIndex(h => typeof h === "string" && h.trim().toLowerCase() === yesterdayStr.toLowerCase());
-          }
-
-          // Fallback to latest date column if not matched
-          if (todayIdx === -1 && dateCols.length > 0) {
-            // Pick the column for today or latest active column
-            const latest = dateCols[dateCols.length - 1];
-            todayIdx = latest.idx;
-            activeTodayLabel = latest.label;
-            if (dateCols.length > 1) {
-              const prev = dateCols[dateCols.length - 2];
-              yesterdayIdx = prev.idx;
-              activeYesterdayLabel = prev.label;
+          // 1. Check if selectedDate matches a date column with active production
+          if (formattedSelected) {
+            const matchSel = dateCols.find(dc => dc.label.toLowerCase() === formattedSelected.toLowerCase() && dc.activeCount > 0);
+            if (matchSel) {
+              todayIdx = matchSel.idx;
+              activeTodayLabel = matchSel.label;
             }
-          } else if (todayIdx !== -1 && yesterdayIdx === -1 && todayIdx > 0) {
-            yesterdayIdx = todayIdx - 1;
-            activeYesterdayLabel = String(headers[yesterdayIdx] || "");
           }
 
-          // Dynamically detect Total, Kekurangan, and Satuan columns
-          let totalColIdx = -1;
-          let kekuranganColIdx = -1;
-          let satuanColIdx = headers.findIndex(h => typeof h === "string" && h.trim().toLowerCase() === "satuan");
+          // 2. Check if real today matches a date column with active production
+          if (todayIdx === -1 && realTodayStr) {
+            const matchReal = dateCols.find(dc => dc.label.toLowerCase() === realTodayStr.toLowerCase() && dc.activeCount > 0);
+            if (matchReal) {
+              todayIdx = matchReal.idx;
+              activeTodayLabel = matchReal.label;
+            }
+          }
 
-          const explicitTotalIdx = headers.findIndex(h => typeof h === "string" && h.trim().toLowerCase() === "total");
-          const explicitKurangIdx = headers.findIndex(h => typeof h === "string" && (h.trim().toLowerCase().includes("kurang") || h.trim().toLowerCase().includes("sisa")));
+          // 3. Fallback to the latest date column that has active production
+          if (todayIdx === -1) {
+            const activeCols = dateCols.filter(dc => dc.activeCount > 0);
+            if (activeCols.length > 0) {
+              const latestActive = activeCols[activeCols.length - 1];
+              todayIdx = latestActive.idx;
+              activeTodayLabel = latestActive.label;
+            } else if (dateCols.length > 0) {
+              const latest = dateCols[dateCols.length - 1];
+              todayIdx = latest.idx;
+              activeTodayLabel = latest.label;
+            }
+          }
 
+          // 4. Determine yesterdayIdx (previous working day column in dateCols)
+          if (todayIdx !== -1) {
+            const todayPos = dateCols.findIndex(dc => dc.idx === todayIdx);
+            if (todayPos > 0) {
+              yesterdayIdx = dateCols[todayPos - 1].idx;
+              activeYesterdayLabel = dateCols[todayPos - 1].label;
+            } else if (dateCols.length > 1) {
+              yesterdayIdx = dateCols[0].idx;
+              activeYesterdayLabel = dateCols[0].label;
+            }
+          }
+
+          // Dynamically detect Total and Kekurangan columns
+          const explicitTotalIdx = headers.findIndex(h => h.toLowerCase() === "total");
+          const explicitKurangIdx = headers.findIndex(h => h.toLowerCase().includes("kurang") || h.toLowerCase().includes("sisa"));
           const lastDateIdx = dateCols.length > 0 ? dateCols[dateCols.length - 1].idx : -1;
 
-          if (explicitTotalIdx !== -1) {
-            totalColIdx = explicitTotalIdx;
-          } else if (satuanColIdx !== -1 && satuanColIdx >= 2) {
-            totalColIdx = satuanColIdx - 2;
-          } else if (lastDateIdx !== -1) {
-            totalColIdx = lastDateIdx + 1;
-          } else {
-            totalColIdx = 67;
-          }
+          let totalColIdx = explicitTotalIdx !== -1 
+            ? explicitTotalIdx 
+            : (satuanColIdx !== -1 && satuanColIdx >= 2 ? satuanColIdx - 2 : (lastDateIdx !== -1 ? lastDateIdx + 1 : 21));
 
-          if (explicitKurangIdx !== -1) {
-            kekuranganColIdx = explicitKurangIdx;
-          } else if (satuanColIdx !== -1 && satuanColIdx >= 1) {
-            kekuranganColIdx = satuanColIdx - 1;
-          } else if (lastDateIdx !== -1) {
-            kekuranganColIdx = lastDateIdx + 2;
-          } else {
-            kekuranganColIdx = 68;
-          }
-
-          if (satuanColIdx === -1) {
-            satuanColIdx = lastDateIdx !== -1 ? lastDateIdx + 3 : 69;
-          }
+          let kekuranganColIdx = explicitKurangIdx !== -1 
+            ? explicitKurangIdx 
+            : (satuanColIdx !== -1 && satuanColIdx >= 1 ? satuanColIdx - 1 : (lastDateIdx !== -1 ? lastDateIdx + 2 : 22));
 
           const mappedData: OrderUrgentData[] = [];
 
           dataRows.forEach((row) => {
-            if (!row || row.length < 5) return;
-            const ukuran = String(row[1] || "").trim();
+            if (!row || row.length < 4) return;
+            const ukuran = String(row[ukuranColIdx] || "").trim();
             if (!ukuran) return; // Must have size (ukuran)
+            if (/^(total|catatan|grand\s*total)/i.test(ukuran)) return;
 
-            const panjang = String(row[2] !== undefined && row[2] !== null ? row[2] : "").trim();
-            const jo = String(row[3] || "").trim();
+            const panjang = String(row[panjangColIdx] !== undefined && row[panjangColIdx] !== null ? row[panjangColIdx] : "").trim();
+            const jo = String(row[joColIdx] || "").trim();
+            const targetKebutuhan = parseNumber(row[targetColIdx]);
 
-            const targetKebutuhan = parseNumber(row[4]);
-            
-            // Total column from spreadsheet (Kolom Total)
-            const totalRealisasi = totalColIdx !== -1 && row[totalColIdx] !== undefined && row[totalColIdx] !== null && String(row[totalColIdx]).trim() !== ""
+            // Sum across all date columns as a reliable fallback/validator
+            let sumDateCols = 0;
+            dateCols.forEach(dc => {
+              sumDateCols += parseNumber(row[dc.idx]);
+            });
+
+            // Total column from spreadsheet
+            const rawTotal = totalColIdx !== -1 && row[totalColIdx] !== undefined && row[totalColIdx] !== null && String(row[totalColIdx]).trim() !== ""
               ? parseNumber(row[totalColIdx])
-              : 0;
-            
-            // Kekurangan column from spreadsheet (Kolom Kekurangan / Selisih)
+              : sumDateCols;
+            const totalRealisasi = rawTotal > 0 ? rawTotal : sumDateCols;
+
+            // Kekurangan column from spreadsheet
             const rawKekurangan = kekuranganColIdx !== -1 && row[kekuranganColIdx] !== undefined && row[kekuranganColIdx] !== null && String(row[kekuranganColIdx]).trim() !== ""
               ? parseNumber(row[kekuranganColIdx])
               : (totalRealisasi - targetKebutuhan);
@@ -624,15 +662,21 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
             const yesterdayVal = yesterdayIdx !== -1 ? parseNumber(row[yesterdayIdx]) : 0;
 
             // Unit from spreadsheet
-            let unit = "Pcs";
+            let unit = "Btg";
             const rawUnit = satuanColIdx !== -1 && row[satuanColIdx] !== undefined
               ? String(row[satuanColIdx] || "").trim().toUpperCase()
               : "";
             if (rawUnit === "M3" || rawUnit === "M³") {
               unit = "M³";
+            } else if (rawUnit === "BTG" || rawUnit === "BATANG") {
+              unit = "Btg";
             } else if (rawUnit) {
               unit = rawUnit;
             }
+
+            const fg = fgColIdx !== -1 && row[fgColIdx] !== undefined
+              ? String(row[fgColIdx] || "").trim().toUpperCase()
+              : "";
 
             const progress = targetKebutuhan > 0 
               ? (totalRealisasi / targetKebutuhan) * 100 
@@ -641,7 +685,7 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
             mappedData.push({
               ukuran,
               panjang: panjang !== "" ? panjang : "-",
-              jo,
+              jo: jo || "-",
               targetKebutuhan,
               hariSebelumnya: yesterdayVal,
               hariIni: todayVal,
@@ -650,7 +694,8 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
               satuan: unit,
               progress,
               todayLabel: activeTodayLabel,
-              yesterdayLabel: activeYesterdayLabel
+              yesterdayLabel: activeYesterdayLabel,
+              finishGood: fg
             });
           });
 
