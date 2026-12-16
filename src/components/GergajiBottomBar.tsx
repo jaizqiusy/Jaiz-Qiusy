@@ -428,28 +428,23 @@ export default function GergajiBottomBar({
                           {item.mesin.replace("BS", "").replace(".", "").trim() || "M"}
                         </span>
                         
-                        <div>
-                          <div className="font-bold text-white flex items-center gap-1.5">
-                            <span>{item.mesin}</span>
-                            {hasChanges ? (
-                              <span className="px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 font-mono font-black text-[10px] border border-amber-500/30">
-                                {item.totalGantiHarian} Kali Ganti
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-white/40 italic">
-                                Normal (0)
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-white/40">
-                            Kode: <span className="font-mono">{item.kodeUnik || "-"}</span>
-                          </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-white text-xs">{item.mesin}</span>
+                          {hasChanges ? (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-mono font-black text-[10px] border border-amber-500/30">
+                              {item.totalGantiHarian} Kali Ganti
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-white/40 italic">
+                              Normal (0)
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       {/* Right / Middle: Keterangan Ganti Gergaji */}
                       <div className="flex-1 sm:text-right min-w-0">
-                        <div className="text-[10.5px] text-amber-100/90 font-medium break-words leading-tight">
+                        <div className="text-[11px] text-amber-100/90 font-medium break-words leading-tight">
                           <span className="text-[9px] uppercase tracking-wider text-white/40 block sm:inline mr-1">
                             Keterangan:
                           </span>
@@ -463,52 +458,6 @@ export default function GergajiBottomBar({
                             </span>
                           )}
                         </div>
-
-                        {/* Reason breakdown chips */}
-                        {hasChanges && item.reasons && (
-                          <div className="flex flex-wrap sm:justify-end gap-1 mt-1">
-                            {item.reasons.tumpul > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-500/15 border border-amber-500/25 text-[9px] text-amber-300 font-mono">
-                                Tumpul: {item.reasons.tumpul}
-                              </span>
-                            )}
-                            {item.reasons.pecah > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-rose-500/15 border border-rose-500/25 text-[9px] text-rose-300 font-mono">
-                                Pecah: {item.reasons.pecah}
-                              </span>
-                            )}
-                            {item.reasons.nebal > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-500/25 text-[9px] text-cyan-300 font-mono">
-                                Nebal: {item.reasons.nebal}
-                              </span>
-                            )}
-                            {item.reasons.nipis > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-indigo-500/15 border border-indigo-500/25 text-[9px] text-indigo-300 font-mono">
-                                Nipis: {item.reasons.nipis}
-                              </span>
-                            )}
-                            {item.reasons.kasar > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-purple-500/15 border border-purple-500/25 text-[9px] text-purple-300 font-mono">
-                                Kasar: {item.reasons.kasar}
-                              </span>
-                            )}
-                            {item.reasons.putus > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-red-500/15 border border-red-500/25 text-[9px] text-red-300 font-mono">
-                                Putus: {item.reasons.putus}
-                              </span>
-                            )}
-                            {item.reasons.kenaBatu > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-orange-500/15 border border-orange-500/25 text-[9px] text-orange-300 font-mono">
-                                Batu: {item.reasons.kenaBatu}
-                              </span>
-                            )}
-                            {item.reasons.kenaPaku > 0 && (
-                              <span className="px-1.5 py-0.2 rounded bg-yellow-500/15 border border-yellow-500/25 text-[9px] text-yellow-300 font-mono">
-                                Paku: {item.reasons.kenaPaku}
-                              </span>
-                            )}
-                          </div>
-                        )}
                       </div>
                     </div>
                   );
