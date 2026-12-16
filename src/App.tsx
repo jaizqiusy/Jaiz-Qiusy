@@ -28,9 +28,11 @@ import {
   fetchDowntimeData, 
   fetchOrderUrgentData, 
   fetchRealtimeTodayData,
+  fetchGergajiData,
   DowntimeData, 
   OrderUrgentData,
-  RealtimeTodayData 
+  RealtimeTodayData,
+  GergajiItemData
 } from "./services/sheetService";
 
 // Components
@@ -43,6 +45,7 @@ import Downtime from "./components/Downtime";
 import OrderUrgent from "./components/OrderUrgent";
 import RealtimeToday from "./components/RealtimeToday";
 import RealtimeBottomBar from "./components/RealtimeBottomBar";
+import GergajiBottomBar from "./components/GergajiBottomBar";
 import { sendWhatsAppNotification, sendDowntimeNotification } from "./services/notificationService";
 import { 
   safeGetItem, 
@@ -113,6 +116,16 @@ export default function App() {
       return [];
     }
   });
+  const [gergajiData, setGergajiData] = useState<GergajiItemData[]>(() => {
+    try {
+      const saved = safeGetItem("rendemen_last_gergaji_data");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isRealtimeMinimized, setIsRealtimeMinimized] = useState(false);
+  const [isGergajiMinimized, setIsGergajiMinimized] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncSuccess, setSyncSuccess] = useState<boolean>(false);
@@ -161,14 +174,15 @@ export default function App() {
       const targetDateStr = selectedDate || currentDateStr;
       const forceRefresh = !isAutoRefresh;
 
-      const [data, downtimeDataRes, orderUrgentRes, realtimeRes] = await Promise.all([
+      const [data, downtimeDataRes, orderUrgentRes, realtimeRes, gergajiRes] = await Promise.all([
         fetchSheetData(forceRefresh).catch((err) => {
           console.warn("fetchSheetData warning:", err?.message || err);
           return [];
         }),
         fetchDowntimeData(forceRefresh).catch(() => []),
         fetchOrderUrgentData(targetDateStr, forceRefresh).catch(() => []),
-        fetchRealtimeTodayData(forceRefresh).catch(() => [])
+        fetchRealtimeTodayData(forceRefresh).catch(() => []),
+        fetchGergajiData(forceRefresh).catch(() => [])
       ]);
       
       // Read previous cache states BEFORE updating storage
@@ -214,6 +228,19 @@ export default function App() {
         safeSetItem("rendemen_last_realtime_data", JSON.stringify(finalRealtime));
       }
       setRealtimeData(finalRealtime);
+
+      let finalGergaji = gergajiRes;
+      if (finalGergaji.length === 0) {
+        const prevGergajiStr = safeGetItem("rendemen_last_gergaji_data");
+        if (prevGergajiStr) {
+          try {
+            finalGergaji = JSON.parse(prevGergajiStr);
+          } catch (_) {}
+        }
+      } else {
+        safeSetItem("rendemen_last_gergaji_data", JSON.stringify(finalGergaji));
+      }
+      setGergajiData(finalGergaji);
       
       if (data.length === 0) {
         // If we already have history from cache, keep it smoothly
@@ -727,6 +754,24 @@ export default function App() {
         data={realtimeData}
         onOpenRealtime={() => handleTabChange("realtime")}
         isVisible={activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order"}
+        isMinimized={isRealtimeMinimized}
+        onToggleMinimize={setIsRealtimeMinimized}
+        bottomClass="bottom-[3.8rem]"
+      />
+
+      {/* Ganti Gergaji Bottom Bar (Sheet "Gergaji Desember") */}
+      <GergajiBottomBar 
+        data={gergajiData}
+        selectedDate={selectedDate}
+        isVisible={true}
+        isMinimized={isGergajiMinimized}
+        onToggleMinimize={setIsGergajiMinimized}
+        minimizedPosition="left"
+        bottomClass={
+          (activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order" && realtimeData.length > 0 && !isRealtimeMinimized)
+            ? "bottom-[7.6rem]"
+            : "bottom-[3.8rem]"
+        }
       />
 
       {/* Bottom Navigation */}

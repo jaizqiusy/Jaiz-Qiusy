@@ -7,15 +7,30 @@ interface RealtimeBottomBarProps {
   data: RealtimeTodayData[];
   onOpenRealtime: () => void;
   isVisible?: boolean;
+  bottomClass?: string;
+  isMinimized?: boolean;
+  onToggleMinimize?: (minimized: boolean) => void;
 }
 
 export default function RealtimeBottomBar({
   data,
   onOpenRealtime,
-  isVisible = true
+  isVisible = true,
+  bottomClass = "bottom-[3.8rem]",
+  isMinimized: controlledMinimized,
+  onToggleMinimize
 }: RealtimeBottomBarProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [internalMinimized, setInternalMinimized] = useState(false);
+
+  const isMinimized = controlledMinimized !== undefined ? controlledMinimized : internalMinimized;
+  const setMinimized = (val: boolean) => {
+    if (onToggleMinimize) {
+      onToggleMinimize(val);
+    } else {
+      setInternalMinimized(val);
+    }
+  };
 
   // Compute metrics
   const summary = useMemo(() => {
@@ -51,9 +66,9 @@ export default function RealtimeBottomBar({
   // Minimized pill state
   if (isMinimized) {
     return (
-      <div className="absolute bottom-[3.9rem] right-2.5 z-30 pointer-events-auto">
+      <div className={cn("absolute right-2.5 z-30 pointer-events-auto transition-all duration-300", bottomClass)}>
         <button
-          onClick={() => setIsMinimized(false)}
+          onClick={() => setMinimized(false)}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/95 text-white border border-emerald-500/40 shadow-xl backdrop-blur-md text-xs font-bold hover:bg-slate-800 transition-all hover:scale-105 active:scale-95"
           title="Tampilkan Bar Realtime"
         >
@@ -67,7 +82,7 @@ export default function RealtimeBottomBar({
   }
 
   return (
-    <div className="absolute bottom-[3.8rem] left-2 right-2 z-30 pointer-events-auto transition-all duration-300">
+    <div className={cn("absolute left-2 right-2 z-30 pointer-events-auto transition-all duration-300", bottomClass)}>
       <div className="bg-[#0C1524]/95 text-white backdrop-blur-lg border border-emerald-500/30 rounded-2xl shadow-2xl p-2.5 sm:px-3 sm:py-2.5 overflow-hidden">
         
         {/* Main Bar Row */}
@@ -134,7 +149,7 @@ export default function RealtimeBottomBar({
 
             {/* Minimize button */}
             <button
-              onClick={() => setIsMinimized(true)}
+              onClick={() => setMinimized(true)}
               className="p-1.5 rounded-xl text-white/40 hover:text-white/80 hover:bg-white/10 transition-colors"
               title="Kecilkan bar"
             >

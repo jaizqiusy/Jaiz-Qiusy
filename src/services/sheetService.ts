@@ -922,4 +922,172 @@ export async function fetchRealtimeTodayData(forceRefresh: boolean = false): Pro
   }
 }
 
+export interface GergajiItemData {
+  kodeUnik: string;
+  tanggal: string; // Standardized YYYY-MM-DD format
+  rawTanggal: string; // e.g. "1-Dec-2026"
+  mesin: string; // Normalized machine name e.g. "BS 1", "PONI A"
+  rawMesin: string;
+  totalGantiHarian: number; // Jml Ganti Gergaji
+  keterangan: string; // Cleaned notes, e.g. "Tumpul = 2 kali, Pecah = 3 kali"
+  persentase?: string;
+  reasons: {
+    tumpul: number;
+    pecah: number;
+    nebal: number;
+    nipis: number;
+    kasar: number;
+    putus: number;
+    kenaBatu: number;
+    kenaPaku: number;
+  };
+}
 
+export async function fetchGergajiData(forceRefresh: boolean = false): Promise<GergajiItemData[]> {
+  try {
+    let csvText = "";
+    // Note: The sheet tab in the Google spreadsheet is titled "c" with header "GANTI GERGAJI SAWMILL DESEMBER 2026",
+    // and we also test "Gergaji Desember" and variations if the tab is renamed in the spreadsheet.
+    const sheetCandidates = [
+      "c",
+      "Gergaji Desember",
+      "gergaji desember",
+      "Gergaji",
+      "GANTI GERGAJI SAWMILL DESEMBER 2026"
+    ];
+
+    for (const sheetName of sheetCandidates) {
+      try {
+        const text = await fetchSheetCsvText(sheetName, 20000, forceRefresh);
+        if (text && (text.includes("Jml Ganti Gergaji") || text.includes("Keterangan Ganti Gergaji") || text.includes("GANTI GERGAJI SAWMILL"))) {
+          csvText = text;
+          break;
+        }
+      } catch (_) {
+        // try next candidate
+      }
+    }
+
+    if (!csvText || csvText.trim().length === 0) {
+      const cached = safeGetItem("rendemen_last_gergaji_data");
+      if (cached) {
+        try {
+          return JSON.parse(cached);
+        } catch (_) {}
+      }
+      return [];
+    }
+
+    return new Promise((resolve, reject) => {
+      Papa.parse(csvText, {
+        header: true,
+        dynamicTyping: false,
+        skipEmptyLines: true,
+        complete: (results) => {
+          const rawData = results.data as any[];
+          if (!rawData || rawData.length === 0) {
+            resolve([]);
+            return;
+          }
+
+          const monthMap: Record<string, string> = {
+            jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+            jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
+          };
+
+          const parseNum = (v: any): number => {
+            if (!v) return 0;
+            const n = parseInt(String(v).trim(), 10);
+            return isNaN(n) ? 0 : n;
+          };
+
+          const normalizeDate = (raw: string): string => {
+            if (!raw) return "";
+            const s = String(raw).trim();
+            const m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+            if (m) {
+              const day = m[1].padStart(2, "0");
+              const monStr = m[2].toLowerCase();
+              const mon = monthMap[monStr] || "12";
+              const year = m[3];
+              return `${year}-${mon}-${day}`;
+            }
+            if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+              return s.split("T")[0];
+            }
+            return s;
+          };
+
+          const normalizeMesin = (raw: string): string => {
+            if (!raw) return "UNKNOWN";
+            const s = String(raw).trim();
+            const bsMatch = s.replace(/\s+/g, "").match(/^BS\.?([1-8])$/i);
+            if (bsMatch) return `BS ${bsMatch[1]}`;
+            if (/^poni\s*a$/i.test(s)) return "PONI A";
+            if (/^poni\s*b$/i.test(s)) return "PONI B";
+            if (/^breakdown$/i.test(s)) return "BREAKDOWN";
+            return s.toUpperCase();
+          };
+
+          const cleanKeterangan = (raw: string): string => {
+            if (!raw) return "-";
+            const parts = String(raw)
+              .split(",")
+              .map(p => p.trim())
+              .filter(p => p.length > 0 && p !== "=");
+            if (parts.length === 0) return "-";
+            return parts.join(", ");
+          };
+
+          const mappedData: GergajiItemData[] = [];
+
+          rawData.forEach(row => {
+            const rawMesin = row["Mesin"];
+            if (!rawMesin || String(rawMesin).trim() === "") return;
+
+            // Find date column dynamically in case header slightly differs
+            let rawTanggal = "";
+            for (const key of Object.keys(row)) {
+              if (key.toLowerCase().includes("tanggal")) {
+                rawTanggal = String(row[key] || "");
+                break;
+              }
+            }
+
+            const tanggal = normalizeDate(rawTanggal);
+            const mesin = normalizeMesin(rawMesin);
+            const total = parseNum(row["Jml Ganti Gergaji"] || row["Total"] || 0);
+            const keterangan = cleanKeterangan(row["Keterangan Ganti Gergaji"] || row["Keterangan"] || "");
+
+            mappedData.push({
+              kodeUnik: String(row["Kode Unik"] || `${tanggal}-${mesin}`),
+              tanggal,
+              rawTanggal,
+              mesin,
+              rawMesin: String(rawMesin),
+              totalGantiHarian: total,
+              keterangan,
+              persentase: row["Persentase Ganti Gergaji"] ? String(row["Persentase Ganti Gergaji"]) : undefined,
+              reasons: {
+                tumpul: parseNum(row["Tumpul"]),
+                pecah: parseNum(row["Pecah"]),
+                nebal: parseNum(row["Nebal"]),
+                nipis: parseNum(row["Nipis"]),
+                kasar: parseNum(row["Kasar"]),
+                putus: parseNum(row["Putus"]),
+                kenaBatu: parseNum(row["Kena Batu"]),
+                kenaPaku: parseNum(row["Kena Paku"])
+              }
+            });
+          });
+
+          resolve(mappedData);
+        },
+        error: (error: any) => reject(new Error(`Gagal proses CSV gergaji: ${error.message}`))
+      });
+    });
+  } catch (error: any) {
+    console.warn("Gergaji Fetch Note:", error?.message || error);
+    return [];
+  }
+}
