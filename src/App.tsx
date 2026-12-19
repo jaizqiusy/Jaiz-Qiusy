@@ -29,6 +29,7 @@ import {
   fetchOrderUrgentData, 
   fetchRealtimeTodayData,
   fetchGergajiData,
+  clearClientCsvCache,
   DowntimeData, 
   OrderUrgentData,
   RealtimeTodayData,
@@ -54,6 +55,7 @@ import {
   computeDataHash, 
   cleanupLegacyStorage 
 } from "./lib/safeStorage";
+import { getLocalTodayDateStr, parseLocalYMD, formatIndoDate } from "./lib/dateUtils";
 
 export type Calculation = {
   id: string;
@@ -80,7 +82,7 @@ export type Calculation = {
 };
 
 const TABS = ["ranking", "dashboard", "realtime", "order", "analysis", "performance", "history", "downtime"] as const;
-type TabType = typeof TABS[number];
+export type TabType = typeof TABS[number];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>("dashboard");
@@ -129,7 +131,8 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncSuccess, setSyncSuccess] = useState<boolean>(false);
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayDateStr());
+  const [isUserPickedDate, setIsUserPickedDate] = useState<boolean>(false);
 
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab);
@@ -145,7 +148,7 @@ export default function App() {
 
   const filteredHistory = history.filter(calc => {
     // Ensure both are in YYYY-MM-DD format for comparison
-    const calcDate = calc.date.includes('T') ? calc.date.split('T')[0] : calc.date;
+    const calcDate = calc.date.includes('T') ? getLocalTodayDateStr(new Date(calc.date)) : calc.date;
     return calcDate === selectedDate;
   });
 
@@ -154,15 +157,84 @@ export default function App() {
     selectedDateRef.current = selectedDate;
   }, [selectedDate]);
 
+  const isUserPickedDateRef = useRef(isUserPickedDate);
+  useEffect(() => {
+    isUserPickedDateRef.current = isUserPickedDate;
+  }, [isUserPickedDate]);
+
+  const lastKnownTodayRef = useRef<string>(getLocalTodayDateStr());
+  const historyRef = useRef<Calculation[]>(history);
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
+
+  const handleUserDateChange = useCallback((newDate: string) => {
+    if (!newDate) return;
+    const todayStr = getLocalTodayDateStr();
+    const isManual = newDate !== todayStr;
+    isUserPickedDateRef.current = isManual;
+    setIsUserPickedDate(isManual);
+    selectedDateRef.current = newDate;
+    setSelectedDate(newDate);
+
+    // Immediately sync Order Urgent to reflect the newly selected date
+    fetchOrderUrgentData(newDate, false)
+      .then((res) => {
+        if (res && res.length > 0) {
+          setOrderUrgent(res);
+          safeSetItem("rendemen_last_order_data", JSON.stringify(res));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const isSyncingRef = useRef(false);
   const lastSyncTimeRef = useRef<number>(0);
   const lastDataHashRef = useRef<string>(safeGetItem("rendemen_last_data_hash") || "");
   const lastDowntimeHashRef = useRef<string>(safeGetItem("rendemen_last_downtime_hash") || "");
   const lastRealtimeHashRef = useRef<string>(safeGetItem("rendemen_last_realtime_hash") || "");
 
+  const resolveAutoSelectedDate = useCallback((records: Calculation[], todayStr: string) => {
+    if (isUserPickedDateRef.current || records.length === 0) return;
+
+    const extractYMD = (d: string) => (d.includes("T") ? getLocalTodayDateStr(new Date(d)) : d);
+    const activeRecords = records.filter(item => item.output > 0 || item.input > 0);
+    const todayHasActive = activeRecords.some(item => extractYMD(item.date) === todayStr);
+
+    if (todayHasActive) {
+      if (selectedDateRef.current !== todayStr) {
+        selectedDateRef.current = todayStr;
+        setSelectedDate(todayStr);
+      }
+      return;
+    }
+
+    if (activeRecords.length > 0) {
+      const sortedDates = Array.from(new Set(activeRecords.map(item => extractYMD(item.date)).filter(Boolean))).sort();
+      const latestActiveDate = sortedDates[sortedDates.length - 1];
+      const currentHasActive = activeRecords.some(item => extractYMD(item.date) === selectedDateRef.current);
+
+      if (latestActiveDate && (!currentHasActive || latestActiveDate > selectedDateRef.current)) {
+        selectedDateRef.current = latestActiveDate;
+        setSelectedDate(latestActiveDate);
+      }
+    }
+  }, []);
+
   const handleSync = useCallback(async (isAutoRefresh = false) => {
     if (isSyncingRef.current) return;
-    if (isAutoRefresh && Date.now() - lastSyncTimeRef.current < 15000) return;
+
+    const currentDateStr = getLocalTodayDateStr();
+    const dayRolledOver = currentDateStr !== lastKnownTodayRef.current;
+    if (dayRolledOver) {
+      lastKnownTodayRef.current = currentDateStr;
+      if (!isUserPickedDateRef.current) {
+        selectedDateRef.current = currentDateStr;
+        setSelectedDate(currentDateStr);
+      }
+    }
+
+    if (isAutoRefresh && !dayRolledOver && Date.now() - lastSyncTimeRef.current < 15000) return;
     
     isSyncingRef.current = true;
     setIsSyncing(true);
@@ -170,9 +242,16 @@ export default function App() {
     if (!isAutoRefresh) setSyncSuccess(false);
 
     try {
-      const currentDateStr = new Date().toISOString().split('T')[0];
-      const targetDateStr = selectedDate || currentDateStr;
-      const forceRefresh = !isAutoRefresh;
+      // When in auto-today mode, always query Order Urgent using real today so it updates immediately when today's data arrives
+      const targetDateStr = isUserPickedDateRef.current ? selectedDateRef.current : currentDateStr;
+      const forceRefresh = !isAutoRefresh || dayRolledOver;
+
+      if (forceRefresh) {
+        clearClientCsvCache();
+        try {
+          fetch('/api/clear-cache', { method: 'POST' }).catch(() => {});
+        } catch (_) {}
+      }
 
       const [data, downtimeDataRes, orderUrgentRes, realtimeRes, gergajiRes] = await Promise.all([
         fetchSheetData(forceRefresh).catch((err) => {
@@ -259,14 +338,16 @@ export default function App() {
       const currentDowntimeHash = computeDataHash(downtimeDataRes);
       const currentRealtimeHash = computeDataHash(realtimeRes);
       
-      const todayDateStr = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+      const todayDateStr = getLocalTodayDateStr(); // YYYY-MM-DD local
       const lastDailyNotifDate = safeGetItem("rendemen_last_daily_notif_date");
       const currentHour = new Date().getHours();
       
       // Kirim notif harian otomatis jika auto refresh, waktu >= 19:00, dan belum dikirim hari ini
       const isDailyNotifDue = isAutoRefresh && currentHour >= 19 && lastDailyNotifDate !== todayDateStr;
 
-      if (isAutoRefresh && !isDailyNotifDue && prevDataHash === currentDataHash && prevDowntimeHash === currentDowntimeHash && prevRealtimeHash === currentRealtimeHash) {
+      if (isAutoRefresh && !dayRolledOver && !isDailyNotifDue && prevDataHash === currentDataHash && prevDowntimeHash === currentDowntimeHash && prevRealtimeHash === currentRealtimeHash) {
+        // Still ensure auto selectedDate stays aligned with latest active date
+        resolveAutoSelectedDate(historyRef.current, todayDateStr);
         setLastSync(new Date().toLocaleString("id-ID", { 
           day: '2-digit', 
           month: '2-digit', 
@@ -290,7 +371,7 @@ export default function App() {
 
       const mappedHistory: Calculation[] = data.map(item => ({
         id: `sheet-${item.tanggal}-${item.mesin}-${item.input}-${item.output}`,
-        date: item.tanggal || new Date().toISOString(),
+        date: item.tanggal || todayDateStr,
         machine: item.mesin,
         line: item.line,
         input: item.input,
@@ -309,32 +390,14 @@ export default function App() {
         quartal: item.quartal,
         point: item.point,
         utama_non_pilot_ladder: item.utama_non_pilot_ladder || 0,
-        timestamp: new Date(item.tanggal).getTime() || Date.now()
+        timestamp: item.tanggal ? parseLocalYMD(item.tanggal).getTime() : Date.now()
       }));
       
-      setHistory(prev => {
-        const manualEntries = prev.filter(p => !p.id.startsWith('sheet-'));
-        const merged = [...mappedHistory, ...manualEntries].sort((a, b) => b.timestamp - a.timestamp);
-        
-        if (merged.length > 0) {
-          // Cari tanggal terakhir yang memiliki data aktif (output > 0 atau input > 0)
-          const latestActive = merged.find(item => item.output > 0 || item.input > 0);
-          const latestDate = latestActive 
-            ? (latestActive.date.includes('T') ? latestActive.date.split('T')[0] : latestActive.date)
-            : (merged[0].date.includes('T') ? merged[0].date.split('T')[0] : merged[0].date);
-
-          const currentHasActiveData = merged.some(item => 
-            (item.date.includes('T') ? item.date.split('T')[0] : item.date) === selectedDateRef.current &&
-            (item.output > 0 || item.input > 0)
-          );
-
-          if (!currentHasActiveData) {
-            setSelectedDate(latestDate);
-          }
-        }
-        
-        return merged;
-      });
+      const manualEntries = historyRef.current.filter(p => !p.id.startsWith('sheet-'));
+      const merged = [...mappedHistory, ...manualEntries].sort((a, b) => b.timestamp - a.timestamp);
+      historyRef.current = merged;
+      setHistory(merged);
+      resolveAutoSelectedDate(merged, todayDateStr);
 
       if (!isAutoRefresh) setSyncSuccess(true);
       
@@ -386,7 +449,7 @@ export default function App() {
       setIsSyncing(false);
       isSyncingRef.current = false;
     }
-  }, []);
+  }, [resolveAutoSelectedDate]);
 
   // Automatic Sync & Polling (Interval 45s + Window Focus + Tab Visibility + Online event)
   useEffect(() => {
@@ -463,7 +526,7 @@ export default function App() {
     const newCalc: Calculation = {
       ...calc,
       id: Math.random().toString(36).substr(2, 9),
-      date: new Date().toISOString(),
+      date: getLocalTodayDateStr(),
       timestamp: Date.now(),
     };
     const updatedHistory = [newCalc, ...history];
@@ -477,17 +540,24 @@ export default function App() {
   };
 
   return (
-    <div className="h-[100dvh] w-full bg-[#F4F7FE] text-[#1a1a1a] font-sans flex flex-col max-w-md mx-auto shadow-2xl relative overflow-hidden">
-      {/* Header - Purple Gradient */}
+    <div className={cn(
+      "h-[100dvh] w-full text-[#1a1a1a] font-sans flex flex-col max-w-md mx-auto shadow-2xl relative overflow-hidden",
+      activeTab === "dashboard"
+        ? "bg-gradient-to-b from-[#EAEFFB] via-[#F2F5FC] to-[#E6ECFA]"
+        : "bg-[#F4F7FE]"
+    )}>
+      {/* Header */}
       <header className={cn(
-        "text-white relative shrink-0 shadow-[0_4px_20px_rgba(0,0,0,0.1)] transition-colors duration-300",
-        activeTab === "ranking"
-          ? "bg-[#0C1524] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 z-20"
+        "relative shrink-0 transition-colors duration-300",
+        activeTab === "dashboard"
+          ? "bg-transparent text-[#0F172A] px-3.5 pt-[max(0.85rem,env(safe-area-inset-top))] pb-2 z-20"
+          : activeTab === "ranking"
+          ? "bg-[#0C1524] text-white px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 z-20 shadow-[0_4px_20px_rgba(0,0,0,0.1)]"
           : activeTab === "realtime"
-          ? "bg-[#0C1524] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 z-20 border-b border-emerald-900/30"
+          ? "bg-[#0C1524] text-white px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 z-20 border-b border-emerald-900/30 shadow-[0_4px_20px_rgba(0,0,0,0.1)]"
           : activeTab === "analysis" || activeTab === "order"
-          ? "bg-gradient-to-b from-[#311B92] to-[#512DA8] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 rounded-b-2xl z-20" 
-          : "bg-gradient-to-b from-[#311B92] to-[#512DA8] px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-12 z-0"
+          ? "bg-gradient-to-b from-[#311B92] to-[#512DA8] text-white px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 rounded-b-2xl z-20 shadow-[0_4px_20px_rgba(0,0,0,0.1)]" 
+          : "bg-gradient-to-b from-[#311B92] to-[#512DA8] text-white px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-12 z-0 shadow-[0_4px_20px_rgba(0,0,0,0.1)]"
       )}>
         {activeTab === "analysis" ? (
           <div className="flex items-center justify-between">
@@ -503,7 +573,7 @@ export default function App() {
             
             <div className="bg-white/10 px-2.5 py-1 rounded-lg border border-white/10 flex items-center justify-center backdrop-blur-sm">
               <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                {new Date(selectedDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
+                {formatIndoDate(selectedDate, { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
               </span>
             </div>
 
@@ -534,7 +604,7 @@ export default function App() {
               <span className="text-[10px] font-black text-white uppercase tracking-wider">
                 {orderUrgent.length > 0 && orderUrgent[0].todayLabel
                   ? orderUrgent[0].todayLabel.toUpperCase()
-                  : new Date(selectedDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
+                  : formatIndoDate(selectedDate, { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}
               </span>
             </div>
 
@@ -605,6 +675,79 @@ export default function App() {
               </span>
             </div>
           </div>
+        ) : activeTab === "dashboard" ? (
+          <div className="space-y-2.5">
+            {/* Top Brand Card */}
+            <div className="bg-white/95 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_6px_20px_rgba(30,41,59,0.06)] border border-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-white shadow-[0_2px_10px_rgba(15,23,42,0.08)] border border-slate-100 flex items-center justify-center p-2 shrink-0">
+                  <div className="flex items-end gap-1 h-full w-full">
+                    <div className="w-1/3 bg-[#22C55E] h-[48%] rounded-t-[3px]" />
+                    <div className="w-1/3 bg-[#3B82F6] h-[85%] rounded-t-[3px]" />
+                    <div className="w-1/3 bg-[#FBBF24] h-[66%] rounded-t-[3px]" />
+                  </div>
+                </div>
+                <h1 className="text-[19px] font-black tracking-tight text-[#0F172A] uppercase">
+                  RENDEMENKU
+                </h1>
+              </div>
+
+              <button 
+                onClick={() => handleSync(false)}
+                disabled={isSyncing}
+                className={cn(
+                  "p-2 text-[#2563EB] hover:bg-blue-50 transition-all rounded-full flex items-center justify-center active:scale-95",
+                  isSyncing && "animate-spin"
+                )}
+                title={lastSync ? `Terakhir Sinkron: ${lastSync}` : "Sinkronisasi Data"}
+              >
+                <RefreshCw size={21} strokeWidth={2.3} />
+              </button>
+            </div>
+
+            {/* Soft Lavender-Blue Slogan Banner */}
+            <div className="bg-gradient-to-r from-[#D7E2FD] via-[#E1DDFD] to-[#D4E2FD] rounded-[22px] px-3.5 py-2.5 shadow-[0_6px_18px_rgba(99,102,241,0.08)] border border-white/80 relative overflow-hidden flex items-center justify-between gap-2">
+              <svg
+                className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
+                viewBox="0 0 400 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path d="M0,70 C110,20 220,105 400,35 L400,100 L0,100 Z" fill="#ffffff" fillOpacity="0.4" />
+              </svg>
+
+              {/* Left Item */}
+              <div className="relative z-10 flex flex-col items-center shrink-0">
+                <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
+                  <img 
+                    src="/src/assets/images/banner_containers_icon_1797572118805.jpg" 
+                    alt="20 Container"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">20 CONT</span>
+              </div>
+
+              {/* Center Slogan */}
+              <p className="relative z-10 text-[11px] font-black text-[#1E293B] text-center leading-snug tracking-wide uppercase max-w-[180px]">
+                TARGET JELAS - UKURAN PASTI - HASIL NYATA
+              </p>
+
+              {/* Right Item */}
+              <div className="relative z-10 flex flex-col items-center shrink-0">
+                <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
+                  <img 
+                    src="/src/assets/images/banner_timber_logs_icon_1797572119031.jpg" 
+                    alt="765 M3 Timber"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">765 M3</span>
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="flex flex-col items-center text-center space-y-4">
             <div className="flex items-center gap-3">
@@ -625,7 +768,7 @@ export default function App() {
               <div className="flex flex-col items-center">
                 <div className="bg-white/20 p-0.5 rounded-lg backdrop-blur-sm border border-white/10 overflow-hidden">
                   <img 
-                    src="https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?q=80&w=100&auto=format&fit=crop" 
+                    src="/src/assets/images/banner_containers_icon_1797572118805.jpg" 
                     alt="Container"
                     className="w-6 h-6 object-cover rounded-md"
                     referrerPolicy="no-referrer"
@@ -642,7 +785,7 @@ export default function App() {
               <div className="flex flex-col items-center">
                 <div className="bg-white/20 p-0.5 rounded-lg backdrop-blur-sm border border-white/10 overflow-hidden">
                   <img 
-                    src="https://images.unsplash.com/photo-1516467508483-a7212febe31a?q=80&w=100&auto=format&fit=crop" 
+                    src="/src/assets/images/banner_timber_logs_icon_1797572119031.jpg" 
                     alt="Wood"
                     className="w-6 h-6 object-cover rounded-md"
                     referrerPolicy="no-referrer"
@@ -677,7 +820,9 @@ export default function App() {
       {/* Main Content */}
       <main className={cn(
         "flex-1 relative z-10 flex flex-col min-h-0",
-        activeTab === "analysis" || activeTab === "order"
+        activeTab === "dashboard"
+          ? "overflow-y-auto pb-36 px-3.5 pt-1"
+          : activeTab === "analysis" || activeTab === "order"
           ? "pt-2 pb-[max(5rem,calc(env(safe-area-inset-bottom)+4.2rem))] px-2 mt-0 h-full overflow-hidden" 
           : activeTab === "ranking"
           ? "pt-0 pb-[max(5rem,calc(env(safe-area-inset-bottom)+4.2rem))] px-0 mt-0 h-full overflow-hidden bg-[#0C1524]"
@@ -730,7 +875,8 @@ export default function App() {
               history={history} 
               filteredHistory={filteredHistory}
               selectedDate={selectedDate}
-              onDateChange={setSelectedDate}
+              onDateChange={handleUserDateChange}
+              onTabChange={handleTabChange}
             />
           )}
           {activeTab === "realtime" && (
@@ -763,6 +909,7 @@ export default function App() {
       <GergajiBottomBar 
         data={gergajiData}
         selectedDate={selectedDate}
+        autoFollowToday={!isUserPickedDate}
         isVisible={true}
         isMinimized={isGergajiMinimized}
         onToggleMinimize={setIsGergajiMinimized}
@@ -840,21 +987,21 @@ function NavButton({ active, onClick, icon, label }: { active: boolean, onClick:
     <button 
       onClick={onClick}
       className={cn(
-        "relative flex flex-col items-center justify-center gap-1 pb-1.5 pt-2 w-full min-w-0 transition-all duration-300 z-10",
-        active ? "text-green-600" : "text-gray-400 hover:text-gray-600"
+        "relative flex flex-col items-center justify-center gap-0.5 pb-1.5 pt-2 w-full min-w-0 transition-all duration-200 z-10",
+        active ? "text-[#16A34A]" : "text-slate-400 hover:text-slate-600"
       )}
     >
-      {active && (
-        <motion.div 
-          layoutId="nav-pill"
-          className="absolute inset-x-1 inset-y-0.5 bg-green-50 rounded-xl -z-10"
-          transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
-        />
-      )}
       <div className="p-0.5">
         {icon}
       </div>
       <span className="text-[7.5px] sm:text-[9px] font-black uppercase tracking-wider truncate max-w-full px-0.5 text-center">{label}</span>
+      {active && (
+        <motion.div 
+          layoutId="nav-pill"
+          className="h-[3px] w-7 rounded-full bg-[#22C55E] mt-0.5"
+          transition={{ type: "spring", bounce: 0.2, duration: 0.5 }}
+        />
+      )}
     </button>
   );
 }

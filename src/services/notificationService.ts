@@ -1,6 +1,7 @@
 import axios from "axios";
 import { Calculation } from "../App";
 import { DowntimeData } from "./sheetService";
+import { getLocalTodayDateStr } from "../lib/dateUtils";
 
 export async function sendWhatsAppNotification(data: Calculation[]) {
   if (data.length === 0) return;
@@ -25,7 +26,7 @@ export async function sendWhatsAppNotification(data: Calculation[]) {
 export async function sendDowntimeNotification(data: DowntimeData[]) {
   if (data.length === 0) return;
   
-  const todayDate = new Date().toISOString().split('T')[0];
+  const todayDate = getLocalTodayDateStr();
   const todaysDowntime = data.filter(d => d.tanggal === todayDate);
   
   if (todaysDowntime.length === 0) return;

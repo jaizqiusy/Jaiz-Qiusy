@@ -5,7 +5,12 @@
 
 // Known expendable keys that can be safely purged if storage space is needed
 const EXPENDABLE_PREFIXES = ["rendemen_csv_cache_"];
-const EXPENDABLE_EXACT_KEYS = ["rendemen_last_raw_data"];
+const EXPENDABLE_EXACT_KEYS = [
+  "rendemen_last_raw_data", 
+  "rendemen_raw_cache", 
+  "rendemen_backup_raw",
+  "rendemen_temp_"
+];
 
 /**
  * Automatically purges legacy oversized cache entries (such as multi-megabyte raw sheet JSON
@@ -14,17 +19,19 @@ const EXPENDABLE_EXACT_KEYS = ["rendemen_last_raw_data"];
 export function cleanupLegacyStorage(): void {
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    // 1. Remove the oversized raw data string that caused quota crashes
-    localStorage.removeItem("rendemen_last_raw_data");
-
-    // 2. Remove all expendable CSV cache strings
     const keysToRemove: string[] = [];
+    let totalLength = 0;
+
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
+      const val = localStorage.getItem(key) || "";
+      totalLength += (key.length + val.length);
+
       if (
         EXPENDABLE_EXACT_KEYS.includes(key) ||
-        EXPENDABLE_PREFIXES.some(prefix => key.startsWith(prefix))
+        EXPENDABLE_PREFIXES.some(prefix => key.startsWith(prefix)) ||
+        val.length > 200000 // Individual key > 200KB is oversized for simple offline cache
       ) {
         keysToRemove.push(key);
       }
@@ -35,8 +42,43 @@ export function cleanupLegacyStorage(): void {
         localStorage.removeItem(k);
       } catch (_) {}
     });
+
+    // If total storage is still high (> 2.5MB), purge all non-essential cache keys
+    if (totalLength > 2500000) {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith("rendemen_csv_cache_") || key.includes("_hash"))) {
+          try {
+            localStorage.removeItem(key);
+          } catch (_) {}
+        }
+      }
+    }
   } catch (err) {
     console.warn("Storage cleanup note:", err);
+  }
+}
+
+/**
+ * Completely clear all app data and cache entries from localStorage.
+ */
+export function clearAllAppCache(): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith("rendemen_")) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach(k => {
+      try {
+        localStorage.removeItem(k);
+      } catch (_) {}
+    });
+  } catch (err) {
+    console.warn("Clear app cache error:", err);
   }
 }
 

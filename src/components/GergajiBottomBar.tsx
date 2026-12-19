@@ -7,20 +7,16 @@ import {
   X, 
   Layers, 
   Calendar, 
-  AlertTriangle, 
-  CheckCircle2, 
   Wrench,
-  Sparkles,
-  Info,
-  Maximize2,
-  Minimize2,
   Search
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { getLocalTodayDateStr, formatIndoDate } from "../lib/dateUtils";
 
 interface GergajiBottomBarProps {
   data: GergajiItemData[];
   selectedDate: string; // YYYY-MM-DD
+  autoFollowToday?: boolean;
   isVisible?: boolean;
   bottomClass?: string; // Positioning class, e.g. "bottom-[3.8rem]" or "bottom-[7.4rem]"
   isMinimized?: boolean;
@@ -31,6 +27,7 @@ interface GergajiBottomBarProps {
 export default function GergajiBottomBar({
   data,
   selectedDate,
+  autoFollowToday = true,
   isVisible = true,
   bottomClass = "bottom-[3.8rem]",
   isMinimized: controlledMinimized,
@@ -40,6 +37,7 @@ export default function GergajiBottomBar({
   const [internalMinimized, setInternalMinimized] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeDate, setActiveDate] = useState<string>(selectedDate);
+  const [manualPillDate, setManualPillDate] = useState<string | null>(null);
   const [machineSearch, setMachineSearch] = useState("");
 
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : internalMinimized;
@@ -64,21 +62,40 @@ export default function GergajiBottomBar({
     return sortedActiveDates.length > 0 ? sortedActiveDates[0] : selectedDate;
   }, [data, selectedDate]);
 
-  // Synchronize active date with selectedDate if selectedDate has data, or fallback
+  // Reset manual pill override when parent selectedDate or autoFollowToday changes
   useEffect(() => {
-    // If selectedDate exists in data with entries, use it; otherwise allow user or auto-fallback
+    setManualPillDate(null);
+  }, [selectedDate, autoFollowToday]);
+
+  // Synchronize active date with today / selectedDate / latest active fallback
+  useEffect(() => {
+    if (manualPillDate) {
+      setActiveDate(manualPillDate);
+      return;
+    }
+
+    if (autoFollowToday) {
+      const realToday = getLocalTodayDateStr();
+      const hasDataOnToday = data.some(d => d.tanggal === realToday && d.totalGantiHarian > 0);
+      if (hasDataOnToday) {
+        setActiveDate(realToday);
+        return;
+      }
+    }
+
     const hasDataOnSelected = data.some(d => d.tanggal === selectedDate && d.totalGantiHarian > 0);
     if (hasDataOnSelected) {
       setActiveDate(selectedDate);
+    } else if (!autoFollowToday && data.some(d => d.tanggal === selectedDate)) {
+      setActiveDate(selectedDate);
     } else if (latestActiveDate) {
-      // Default to latest active date so user immediately sees live data
       setActiveDate(latestActiveDate);
     } else {
       setActiveDate(selectedDate);
     }
-  }, [selectedDate, latestActiveDate, data]);
+  }, [selectedDate, latestActiveDate, data, autoFollowToday, manualPillDate]);
 
-  // Available unique dates in the dataset sorted
+  // Available unique dates in dataset sorted
   const availableDates = useMemo(() => {
     const dates = Array.from(new Set(data.map(d => d.tanggal).filter(Boolean))).sort();
     return dates;
@@ -101,7 +118,7 @@ export default function GergajiBottomBar({
     });
   }, [data, activeDate]);
 
-  // Summary statistics for the active day
+  // Summary statistics for active day
   const summary = useMemo(() => {
     let grandTotal = 0;
     let activeMachinesCount = 0;
@@ -151,17 +168,10 @@ export default function GergajiBottomBar({
     return dayItems.filter(item => item.totalGantiHarian > 0);
   }, [dayItems]);
 
-  // Formatted date string (e.g. 12 Des 2026)
+  // Formatted date string (e.g. 18 Des 2026)
   const formattedDate = useMemo(() => {
     if (!activeDate) return "-";
-    try {
-      const parts = activeDate.split("-");
-      if (parts.length === 3) {
-        const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-        return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
-      }
-    } catch (_) {}
-    return activeDate;
+    return formatIndoDate(activeDate, { day: "numeric", month: "short", year: "numeric" });
   }, [activeDate]);
 
   // Filtered items in drawer by search term
@@ -186,17 +196,17 @@ export default function GergajiBottomBar({
       )}>
         <button
           onClick={() => setMinimized(false)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181126]/95 text-white border border-amber-500/50 shadow-xl backdrop-blur-md text-xs font-bold hover:bg-[#231839] transition-all hover:scale-105 active:scale-95 group"
+          className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0B132B]/95 text-white border border-amber-400/40 shadow-xl backdrop-blur-md text-xs font-bold hover:bg-[#152244] transition-all hover:scale-105 active:scale-95 group"
           title="Tampilkan Bar Ganti Gergaji"
         >
           <div className="relative flex items-center justify-center">
-            <Disc size={14} className="text-amber-400 group-hover:rotate-90 transition-transform duration-500" />
+            <Disc size={15} className="text-amber-400 group-hover:rotate-90 transition-transform duration-500" />
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping absolute -top-0.5 -right-0.5" />
           </div>
-          <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-200">Ganti Gergaji:</span>
-          <span className="text-amber-400 font-mono font-black">{summary.grandTotal}x</span>
-          <span className="text-[9px] text-white/50">({formattedDate})</span>
-          <ChevronUp size={13} className="text-amber-300/70" />
+          <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">Ganti Gergaji:</span>
+          <span className="text-amber-400 font-mono font-black text-xs">{summary.grandTotal}x</span>
+          <span className="text-[10px] text-slate-300 font-semibold">({formattedDate})</span>
+          <ChevronUp size={14} className="text-amber-300" />
         </button>
       </div>
     );
@@ -204,63 +214,63 @@ export default function GergajiBottomBar({
 
   return (
     <div className={cn("absolute left-2 right-2 z-30 pointer-events-auto transition-all duration-300", bottomClass)}>
-      <div className="bg-[#120B24]/95 text-white backdrop-blur-lg border border-amber-500/35 rounded-2xl shadow-2xl p-2 sm:px-3 sm:py-2.5 overflow-hidden ring-1 ring-amber-500/20">
+      <div className="bg-[#0B132B]/98 text-white backdrop-blur-xl border border-slate-700/80 rounded-2xl sm:rounded-3xl shadow-2xl p-2.5 sm:px-3.5 sm:py-3 overflow-hidden ring-1 ring-amber-400/20">
         
-        {/* Main Bar Row */}
-        <div className="flex items-center justify-between gap-2">
+        {/* Main Bar Row (Compact View) */}
+        <div className="flex items-center justify-between gap-2.5">
           
           {/* Left: Indicator & Quick Overview */}
           <div 
             onClick={() => setIsExpanded(prev => !prev)}
-            className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity min-w-0 flex-1"
+            className="flex items-center gap-2.5 cursor-pointer hover:opacity-90 transition-opacity min-w-0 flex-1"
           >
             {/* Saw icon badge */}
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/25 to-orange-600/30 border border-amber-500/40 flex items-center justify-center shrink-0 shadow-inner">
-              <Disc size={16} className="text-amber-400 animate-[spin_10s_linear_infinite]" />
+            <div className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0 shadow-inner">
+              <Disc size={17} className="text-amber-400 animate-[spin_12s_linear_infinite]" />
             </div>
 
             {/* Label, Date & Total */}
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-amber-400">
+                <span className="flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse inline-block" />
                   Ganti Gergaji
                 </span>
-                <span className="text-[9.5px] px-1.5 py-0.2 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200 font-bold">
+                <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-200 font-bold">
                   {formattedDate}
                 </span>
                 {summary.activeMachinesCount > 0 ? (
-                  <span className="text-[9.5px] text-white/60 hidden sm:inline">
-                    • {summary.activeMachinesCount} mesin berganti
+                  <span className="text-[10px] text-slate-300 font-medium hidden sm:inline">
+                    • {summary.activeMachinesCount} mesin ganti
                   </span>
                 ) : (
-                  <span className="text-[9.5px] text-emerald-300/80 hidden sm:inline">
-                    • Tidak ada pergantian
+                  <span className="text-[10px] text-emerald-400 font-medium hidden sm:inline">
+                    • Semua Normal
                   </span>
                 )}
               </div>
 
               {/* Metric Values & Live Ticker */}
-              <div className="flex items-baseline gap-2 mt-0.5 min-w-0">
+              <div className="flex items-baseline gap-2.5 mt-0.5 min-w-0">
                 <div className="flex items-baseline gap-1 shrink-0">
-                  <span className="text-base sm:text-lg font-black font-mono text-white tracking-tight">
+                  <span className="text-lg sm:text-xl font-black font-mono text-white tracking-tight">
                     {summary.grandTotal}
                   </span>
-                  <span className="text-[10px] font-bold text-amber-400">Total Harian</span>
+                  <span className="text-[11px] font-extrabold text-amber-300">Total Harian</span>
                 </div>
 
                 {/* Machines Ticker */}
-                <div className="hidden md:flex items-center gap-1.5 text-[10px] text-amber-200/80 truncate border-l border-white/10 pl-2">
+                <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-300 truncate border-l border-slate-700 pl-2.5">
                   {activeChangeItems.length > 0 ? (
                     activeChangeItems.slice(0, 4).map((m, idx) => (
-                      <span key={"ticker-" + m.mesin} className="flex items-center gap-0.5">
-                        <strong className="text-white font-bold">{m.mesin}:</strong>
-                        <span className="text-amber-300 font-mono font-bold">{m.totalGantiHarian}x</span>
-                        {idx < Math.min(activeChangeItems.length - 1, 3) && <span className="text-white/30 ml-1">•</span>}
+                      <span key={"ticker-" + m.mesin} className="flex items-center gap-1">
+                        <strong className="text-white font-black">{m.mesin}:</strong>
+                        <span className="text-amber-300 font-mono font-extrabold">{m.totalGantiHarian}x</span>
+                        {idx < Math.min(activeChangeItems.length - 1, 3) && <span className="text-slate-500 ml-1">•</span>}
                       </span>
                     ))
                   ) : (
-                    <span className="text-white/40 italic">Semua gergaji beroperasi normal</span>
+                    <span className="text-slate-400 italic">Semua gergaji beroperasi normal</span>
                   )}
                   {activeChangeItems.length > 4 && (
                     <span className="text-amber-400 font-bold">+{activeChangeItems.length - 4} mesin</span>
@@ -277,10 +287,11 @@ export default function GergajiBottomBar({
               <button
                 onClick={(e) => {
                   e.stopPropagation();
+                  setManualPillDate(null);
                   setActiveDate(selectedDate);
                 }}
-                className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-[9.5px] font-bold text-amber-200 transition-all flex items-center gap-1 hidden xs:flex"
-                title="Sesuaikan dengan tanggal terpilih"
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-amber-300 transition-all flex items-center gap-1 hidden xs:flex"
+                title="Sesuaikan dengan tanggal terpilih di Beranda"
               >
                 <Calendar size={11} />
                 <span>Ikuti Filter</span>
@@ -291,63 +302,68 @@ export default function GergajiBottomBar({
             <button
               onClick={() => setIsExpanded(prev => !prev)}
               className={cn(
-                "px-2 sm:px-2.5 py-1.5 rounded-xl border transition-all text-xs font-semibold flex items-center gap-1",
+                "px-2.5 sm:px-3 py-1.5 rounded-xl border transition-all text-xs font-bold flex items-center gap-1.5",
                 isExpanded 
-                  ? "bg-amber-500/25 border-amber-400/60 text-amber-300" 
-                  : "bg-white/5 border-white/10 text-white/80 hover:bg-white/10 hover:text-white"
+                  ? "bg-amber-400 text-slate-950 border-amber-300 shadow-md font-black" 
+                  : "bg-slate-800/90 border-slate-700 text-white hover:bg-slate-700"
               )}
-              title={isExpanded ? "Tutup Detail" : "Lihat Rincian Mesin & Keterangan"}
+              title={isExpanded ? "Tutup Rincian" : "Lihat Rincian Mesin & Keterangan"}
             >
-              <Layers size={13} className="text-amber-400" />
-              <span className="text-[11px] font-bold">{isExpanded ? "Tutup" : "Mesin"}</span>
-              {isExpanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+              <Layers size={13} className={isExpanded ? "text-slate-950" : "text-amber-400"} />
+              <span className="text-[11px] font-bold">{isExpanded ? "Tutup" : "Rincian"}</span>
+              {isExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
             </button>
 
             {/* Minimize button */}
             <button
               onClick={() => setMinimized(true)}
-              className="p-1.5 rounded-xl text-white/40 hover:text-white/90 hover:bg-white/10 transition-colors"
+              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
               title="Kecilkan bar"
             >
-              <X size={14} />
+              <X size={15} />
             </button>
           </div>
         </div>
 
-        {/* Expandable Drawer: Displays machines, daily total, and full keterangan */}
+        {/* =========================================================================
+            EXPANDED DRAWER: Clean, Simple, Highly Legible Layout
+            ========================================================================= */}
         {isExpanded && (
-          <div className="mt-2.5 pt-2.5 border-t border-white/10 space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200 max-h-[70vh] sm:max-h-[60vh] flex flex-col">
+          <div className="mt-3 pt-3 border-t border-slate-700/80 space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200 max-h-[72vh] sm:max-h-[65vh] flex flex-col">
             
-            {/* Drawer Header & Date Selector */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-white/10">
+            {/* Header & Date Selector */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-700/60">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Wrench size={13} />
-                  <span>Rincian Ganti Gergaji Sawmill (Desember 2026)</span>
+                <span className="text-xs sm:text-sm font-black text-amber-400 uppercase tracking-wide flex items-center gap-1.5">
+                  <Wrench size={14} />
+                  <span>Rincian Ganti Gergaji Sawmill</span>
                 </span>
-                <span className="text-[10px] text-white/50">
-                  {summary.grandTotal} Total Ganti Harian
+                <span className="text-xs font-bold text-slate-300 bg-slate-800 px-2 py-0.5 rounded-md border border-slate-700">
+                  {summary.grandTotal}x Pergantian
                 </span>
               </div>
 
-              {/* Date Pills selector */}
+              {/* Scrollable Date Pills */}
               <div className="flex items-center gap-1 overflow-x-auto py-0.5 no-scrollbar">
-                <span className="text-[10px] text-white/50 font-bold shrink-0 flex items-center gap-1">
-                  <Calendar size={11} />
+                <span className="text-xs text-slate-400 font-bold shrink-0 flex items-center gap-1 mr-1">
+                  <Calendar size={12} className="text-amber-400" />
                   <span>Tgl:</span>
                 </span>
-                {availableDates.slice(0, 14).map(d => {
+                {availableDates.map(d => {
                   const dayNum = d.split("-")[2] ? parseInt(d.split("-")[2], 10) : d;
                   const isCur = d === activeDate;
                   return (
                     <button
                       key={"date-pill-" + d}
-                      onClick={() => setActiveDate(d)}
+                      onClick={() => {
+                        setManualPillDate(d);
+                        setActiveDate(d);
+                      }}
                       className={cn(
-                        "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-all shrink-0",
+                        "min-w-[28px] h-7 px-2 rounded-lg text-xs font-mono font-bold transition-all shrink-0 flex items-center justify-center",
                         isCur 
-                          ? "bg-amber-500 text-slate-950 shadow-sm" 
-                          : "bg-white/5 hover:bg-white/10 text-white/70"
+                          ? "bg-amber-400 text-slate-950 shadow-md font-black scale-105" 
+                          : "bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60"
                       )}
                       title={`Pilih tanggal ${d}`}
                     >
@@ -358,103 +374,114 @@ export default function GergajiBottomBar({
               </div>
             </div>
 
-            {/* Quick KPI Strip inside Drawer */}
+            {/* Compact, High-Legibility KPI Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center">
-              <div className="bg-white/5 rounded-xl p-1.5 border border-white/5">
-                <div className="text-[9px] uppercase tracking-wider text-white/60 font-bold">Total Pergantian</div>
-                <div className="text-base font-black font-mono text-amber-400 mt-0.5">{summary.grandTotal} <span className="text-[9px] font-normal text-white/50">Kali</span></div>
-              </div>
-              <div className="bg-white/5 rounded-xl p-1.5 border border-white/5">
-                <div className="text-[9px] uppercase tracking-wider text-white/60 font-bold">Mesin Aktif Ganti</div>
-                <div className="text-base font-black font-mono text-white mt-0.5">{summary.activeMachinesCount} <span className="text-[9px] font-normal text-white/50">dari {summary.totalMachines}</span></div>
-              </div>
-              <div className="bg-white/5 rounded-xl p-1.5 border border-white/5">
-                <div className="text-[9px] uppercase tracking-wider text-white/60 font-bold">Mesin Terbanyak</div>
-                <div className="text-xs font-bold text-amber-300 mt-1 truncate">
-                  {summary.topMachine ? `${summary.topMachine.mesin} (${summary.topMachine.totalGantiHarian}x)` : "-"}
+              <div className="bg-slate-850/90 rounded-xl p-2 border border-slate-700/70 shadow-xs">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Total Pergantian</div>
+                <div className="text-base sm:text-lg font-black text-amber-400 mt-0.5 font-mono">
+                  {summary.grandTotal} <span className="text-[10px] font-normal text-slate-400">Kali</span>
                 </div>
               </div>
-              <div className="bg-white/5 rounded-xl p-1.5 border border-white/5">
-                <div className="text-[9px] uppercase tracking-wider text-white/60 font-bold">Alasan Dominan</div>
-                <div className="text-xs font-bold text-cyan-300 mt-1 truncate">
-                  Tumpul: {summary.reasonTotals.tumpul}x • Pecah: {summary.reasonTotals.pecah}x
+              <div className="bg-slate-850/90 rounded-xl p-2 border border-slate-700/70 shadow-xs">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Mesin Aktif Ganti</div>
+                <div className="text-base sm:text-lg font-black text-white mt-0.5 font-mono">
+                  {summary.activeMachinesCount} <span className="text-[10px] font-normal text-slate-400">dari {summary.totalMachines}</span>
+                </div>
+              </div>
+              <div className="bg-slate-850/90 rounded-xl p-2 border border-slate-700/70 shadow-xs">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Mesin Terbanyak</div>
+                <div className="text-xs sm:text-sm font-black text-amber-300 mt-1 truncate">
+                  {summary.topMachine && summary.topMachine.totalGantiHarian > 0 
+                    ? `${summary.topMachine.mesin} (${summary.topMachine.totalGantiHarian}x)` 
+                    : "-"}
+                </div>
+              </div>
+              <div className="bg-slate-850/90 rounded-xl p-2 border border-slate-700/70 shadow-xs">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Alasan Dominan</div>
+                <div className="text-xs sm:text-sm font-bold text-cyan-300 mt-1 truncate">
+                  {summary.reasonTotals.tumpul > 0 || summary.reasonTotals.pecah > 0 
+                    ? `Tumpul: ${summary.reasonTotals.tumpul}x • Pecah: ${summary.reasonTotals.pecah}x` 
+                    : "Semua Normal"}
                 </div>
               </div>
             </div>
 
             {/* Filter Search Input */}
             <div className="relative">
-              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={machineSearch}
                 onChange={(e) => setMachineSearch(e.target.value)}
                 placeholder="Cari mesin atau keterangan (contoh: BS 1, tumpul, pecah)..."
-                className="w-full bg-white/5 border border-white/10 rounded-xl pl-7 pr-3 py-1 text-xs text-white placeholder-white/40 focus:outline-none focus:border-amber-400/60"
+                className="w-full bg-slate-850/90 border border-slate-700/80 rounded-xl pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"
               />
               {machineSearch && (
                 <button 
                   onClick={() => setMachineSearch("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
                 >
-                  <X size={12} />
+                  <X size={14} />
                 </button>
               )}
             </div>
 
-            {/* Machine Cards List / Table */}
-            <div className="overflow-y-auto space-y-1.5 pr-1 max-h-60 sm:max-h-72">
+            {/* Machine Cards List: High Contrast, Clear Typography */}
+            <div className="overflow-y-auto space-y-2 pr-1 max-h-[48vh] sm:max-h-[52vh]">
               {filteredDrawerItems.length > 0 ? (
-                filteredDrawerItems.map((item) => {
+                filteredDrawerItems.map((item, idx) => {
                   const hasChanges = item.totalGantiHarian > 0;
+                  const orderNum = idx + 1;
                   return (
                     <div 
                       key={"gergaji-row-" + item.mesin}
                       className={cn(
-                        "rounded-xl p-2 border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs",
+                        "rounded-2xl p-3 border transition-all flex flex-col gap-2",
                         hasChanges
-                          ? "bg-white/8 hover:bg-white/12 border-amber-500/30"
-                          : "bg-white/3 hover:bg-white/6 border-white/5 opacity-70"
+                          ? "bg-slate-800/95 hover:bg-slate-800 border-slate-700 shadow-sm"
+                          : "bg-slate-900/50 hover:bg-slate-900/70 border-slate-800/60 opacity-60"
                       )}
                     >
-                      {/* Left: Mesin info and Total */}
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className={cn(
-                          "w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 border",
-                          hasChanges
-                            ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                            : "bg-white/5 text-white/50 border-white/10"
-                        )}>
-                          {item.mesin.replace("BS", "").replace(".", "").trim() || "M"}
-                        </span>
-                        
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-white text-xs">{item.mesin}</span>
-                          {hasChanges ? (
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-mono font-black text-[10px] border border-amber-500/30">
-                              {item.totalGantiHarian} Kali Ganti
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-white/40 italic">
-                              Normal (0)
-                            </span>
-                          )}
+                      {/* Top Row: Machine Number, Machine Name, Change Count Badge */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className={cn(
+                            "w-7 h-7 rounded-xl font-black text-xs flex items-center justify-center shrink-0 border",
+                            hasChanges
+                              ? "bg-amber-400/20 text-amber-300 border-amber-400/40"
+                              : "bg-slate-800 text-slate-400 border-slate-700"
+                          )}>
+                            {orderNum}
+                          </span>
+                          <span className="text-base font-black text-white tracking-tight">
+                            {item.mesin}
+                          </span>
                         </div>
+
+                        {hasChanges ? (
+                          <span className="px-3 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-xs">
+                            {item.totalGantiHarian} Kali Ganti
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400 font-bold text-[11px] border border-slate-700/60">
+                            Normal (0x)
+                          </span>
+                        )}
                       </div>
 
-                      {/* Right / Middle: Keterangan Ganti Gergaji */}
-                      <div className="flex-1 sm:text-right min-w-0">
-                        <div className="text-[11px] text-amber-100/90 font-medium break-words leading-tight">
-                          <span className="text-[9px] uppercase tracking-wider text-white/40 block sm:inline mr-1">
-                            Keterangan:
-                          </span>
-                          {item.keterangan !== "-" ? (
-                            <span className="font-semibold text-amber-200">
+                      {/* Bottom Row: Clear, Legible Keterangan */}
+                      <div className="pt-1.5 border-t border-slate-700/40 flex items-start gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wide shrink-0 pt-0.5">
+                          Keterangan:
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          {item.keterangan && item.keterangan !== "-" ? (
+                            <span className="text-xs sm:text-[13px] font-bold text-amber-200 bg-amber-400/10 border border-amber-400/25 px-2.5 py-1 rounded-lg inline-block leading-relaxed">
                               {item.keterangan}
                             </span>
                           ) : (
-                            <span className="text-white/40 italic">
-                              Tidak ada ganti gergaji
+                            <span className="text-xs text-slate-400 italic">
+                              Normal • Tidak ada pergantian gergaji
                             </span>
                           )}
                         </div>
@@ -463,20 +490,21 @@ export default function GergajiBottomBar({
                   );
                 })
               ) : (
-                <div className="text-center py-4 text-white/50 text-xs">
+                <div className="text-center py-6 text-slate-400 text-xs">
                   Tidak ada data mesin gergaji yang cocok dengan pencarian "{machineSearch}".
                 </div>
               )}
             </div>
 
-            {/* Bottom Note */}
-            <div className="pt-1 flex items-center justify-between text-[9.5px] text-white/40 border-t border-white/5 px-1">
+            {/* Bottom Footer Action */}
+            <div className="pt-2 flex items-center justify-between text-xs text-slate-400 border-t border-slate-700/60 px-1">
               <span>Sumber: Sheet Gergaji Desember (Sawmill 2026)</span>
               <button
                 onClick={() => setIsExpanded(false)}
-                className="text-amber-400 hover:text-amber-300 font-bold"
+                className="text-amber-400 hover:text-amber-300 font-bold text-xs flex items-center gap-1"
               >
-                Tutup Rincian ↑
+                <span>Tutup Rincian</span>
+                <ChevronUp size={14} />
               </button>
             </div>
 

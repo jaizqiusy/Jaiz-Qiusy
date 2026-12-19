@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
+import { normalizeDateToYMD, parseLocalYMD } from "../lib/dateUtils";
 
 export interface SheetData {
   tanggal: string;
@@ -63,6 +64,13 @@ const SHEET_ID = "1G7x3dtE2KFF338w6qdd4jrMkz-yrbThlzx5Vi0I8AqQ";
 const clientCsvCache: Record<string, { text: string; timestamp: number }> = {};
 const clientInFlight = new Map<string, Promise<string>>();
 const CLIENT_CACHE_TTL = 30000; // 30 seconds memory cache
+
+export function clearClientCsvCache(): void {
+  for (const key in clientCsvCache) {
+    delete clientCsvCache[key];
+  }
+  clientInFlight.clear();
+}
 
 /**
  * Robust CSV fetcher with multi-layer fallback, deduplication, and caching:
@@ -252,31 +260,10 @@ export async function fetchSheetData(forceRefresh: boolean = false): Promise<She
             const utama_non_pilot_ladder = parseNum(row[colUtamaNonPilot]);
             
             let rawDate = row[colTanggal];
-            let dateStr = "";
-            
-            if (rawDate) {
-              try {
-                if (typeof rawDate === 'number') {
-                  const dateObj = new Date((rawDate - 25569) * 86400 * 1000);
-                  dateStr = dateObj.toISOString().split('T')[0];
-                } else {
-                  const dateObj = new Date(String(rawDate));
-                  if (!isNaN(dateObj.getTime())) {
-                    dateStr = dateObj.toISOString().split('T')[0];
-                  } else {
-                    const parts = String(rawDate).split(/[/.-]/);
-                    if (parts.length === 3) {
-                      dateStr = String(rawDate).trim(); 
-                    }
-                  }
-                }
-              } catch (e) {
-                dateStr = String(rawDate).trim();
-              }
-            }
+            const dateStr = normalizeDateToYMD(rawDate);
 
             if ((!week || !month) && dateStr) {
-              const d = new Date(dateStr);
+              const d = parseLocalYMD(dateStr);
               if (!isNaN(d.getTime())) {
                 if (!month) month = d.getMonth() + 1;
                 if (!quartal) quartal = Math.ceil(month / 3);
@@ -388,24 +375,7 @@ export async function fetchDowntimeData(forceRefresh: boolean = false): Promise<
             if (!row || row.length < 5) return;
 
             let rawDate = row[colTanggal !== -1 ? colTanggal : 0];
-            let dateStr = "";
-            if (rawDate) {
-              try {
-                if (typeof rawDate === 'number') {
-                  const dateObj = new Date((rawDate - 25569) * 86400 * 1000);
-                  dateStr = dateObj.toISOString().split('T')[0];
-                } else {
-                  const dateObj = new Date(String(rawDate));
-                  if (!isNaN(dateObj.getTime())) {
-                    dateStr = dateObj.toISOString().split('T')[0];
-                  } else {
-                    dateStr = String(rawDate).trim();
-                  }
-                }
-              } catch {
-                dateStr = String(rawDate).trim();
-              }
-            }
+            const dateStr = normalizeDateToYMD(rawDate);
 
             if (!dateStr) return;
 
@@ -534,16 +504,16 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
           const fgColIdx = findCol(h => h === "fg" || h.includes("finish"), 24);
 
           // Find all available date columns and their active production counts
-          const dateCols: { idx: number; label: string; activeCount: number }[] = [];
+          const dateCols: { idx: number; label: string; ymd: string; activeCount: number }[] = [];
           headers.forEach((h, idx) => {
             if (typeof h === "string") {
               const trimmed = h.trim();
-              if (/^\d{2}\s+[A-Za-z]{3}\s+\d{2}$/.test(trimmed)) {
+              if (/^\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}$/.test(trimmed)) {
                 let activeCount = 0;
                 dataRows.forEach(r => {
                   if (r && parseNumber(r[idx]) > 0) activeCount++;
                 });
-                dateCols.push({ idx, label: trimmed, activeCount });
+                dateCols.push({ idx, label: trimmed, ymd: normalizeDateToYMD(trimmed), activeCount });
               }
             }
           });
@@ -557,14 +527,16 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
             return `${day} ${month} ${year}`;
           };
 
+          const selectedYMD = normalizeDateToYMD(selectedDateStr);
           let formattedSelected = "";
           try {
-            const parts = selectedDateStr.split("-").map(Number);
-            const dateObj = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
+            const dateObj = parseLocalYMD(selectedDateStr);
             formattedSelected = formatToSheet(dateObj);
           } catch (_) {}
 
-          const realTodayStr = formatToSheet(new Date());
+          const realTodayDate = new Date();
+          const realTodayStr = formatToSheet(realTodayDate);
+          const realTodayYMD = `${realTodayDate.getFullYear()}-${String(realTodayDate.getMonth() + 1).padStart(2, "0")}-${String(realTodayDate.getDate()).padStart(2, "0")}`;
 
           let todayIdx = -1;
           let activeTodayLabel = "";
@@ -572,8 +544,11 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
           let activeYesterdayLabel = "";
 
           // 1. Check if selectedDate matches a date column with active production
-          if (formattedSelected) {
-            const matchSel = dateCols.find(dc => dc.label.toLowerCase() === formattedSelected.toLowerCase() && dc.activeCount > 0);
+          if (formattedSelected || selectedYMD) {
+            const matchSel = dateCols.find(dc => 
+              (dc.ymd && dc.ymd === selectedYMD || dc.label.toLowerCase() === formattedSelected.toLowerCase()) &&
+              dc.activeCount > 0
+            );
             if (matchSel) {
               todayIdx = matchSel.idx;
               activeTodayLabel = matchSel.label;
@@ -581,8 +556,11 @@ export async function fetchOrderUrgentData(selectedDateStr: string, forceRefresh
           }
 
           // 2. Check if real today matches a date column with active production
-          if (todayIdx === -1 && realTodayStr) {
-            const matchReal = dateCols.find(dc => dc.label.toLowerCase() === realTodayStr.toLowerCase() && dc.activeCount > 0);
+          if (todayIdx === -1 && (realTodayStr || realTodayYMD)) {
+            const matchReal = dateCols.find(dc => 
+              (dc.ymd && dc.ymd === realTodayYMD || dc.label.toLowerCase() === realTodayStr.toLowerCase()) &&
+              dc.activeCount > 0
+            );
             if (matchReal) {
               todayIdx = matchReal.idx;
               activeTodayLabel = matchReal.label;
@@ -946,11 +924,9 @@ export interface GergajiItemData {
 export async function fetchGergajiData(forceRefresh: boolean = false): Promise<GergajiItemData[]> {
   try {
     let csvText = "";
-    // Note: The sheet tab in the Google spreadsheet is titled "c" with header "GANTI GERGAJI SAWMILL DESEMBER 2026",
-    // and we also test "Gergaji Desember" and variations if the tab is renamed in the spreadsheet.
     const sheetCandidates = [
-      "c",
       "Gergaji Desember",
+      "c",
       "gergaji desember",
       "Gergaji",
       "GANTI GERGAJI SAWMILL DESEMBER 2026"
@@ -990,33 +966,13 @@ export async function fetchGergajiData(forceRefresh: boolean = false): Promise<G
             return;
           }
 
-          const monthMap: Record<string, string> = {
-            jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
-            jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
-          };
-
           const parseNum = (v: any): number => {
             if (!v) return 0;
             const n = parseInt(String(v).trim(), 10);
             return isNaN(n) ? 0 : n;
           };
 
-          const normalizeDate = (raw: string): string => {
-            if (!raw) return "";
-            const s = String(raw).trim();
-            const m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
-            if (m) {
-              const day = m[1].padStart(2, "0");
-              const monStr = m[2].toLowerCase();
-              const mon = monthMap[monStr] || "12";
-              const year = m[3];
-              return `${year}-${mon}-${day}`;
-            }
-            if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-              return s.split("T")[0];
-            }
-            return s;
-          };
+          const normalizeDate = (raw: string): string => normalizeDateToYMD(raw);
 
           const normalizeMesin = (raw: string): string => {
             if (!raw) return "UNKNOWN";

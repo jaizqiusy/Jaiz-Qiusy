@@ -3,6 +3,7 @@ import { Calendar, TrendingUp, ChevronRight, BarChart3, Clock, Filter, Table, Ch
 import { Calculation } from "../App";
 import { motion, AnimatePresence } from "motion/react";
 import { cn } from "../lib/utils";
+import { parseLocalYMD, formatIndoDate } from "../lib/dateUtils";
 
 interface HistoryProps {
   history: Calculation[];
@@ -53,7 +54,7 @@ function DetailTable({ data }: { data: Calculation[] }) {
           {data.map((item) => (
             <tr key={item.id} className="hover:bg-indigo-100/30 transition-colors">
               <td className="px-3 py-2.5 font-bold whitespace-nowrap">
-                {new Date(item.date).toLocaleDateString("id-ID", { day: '2-digit', month: '2-digit' })}
+                {formatIndoDate(item.date, { day: '2-digit', month: '2-digit' })}
               </td>
               <td className="px-3 py-2.5 font-black text-indigo-900 whitespace-nowrap">{item.machine}</td>
               <td className="px-3 py-2.5 whitespace-nowrap">{item.input.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -114,7 +115,7 @@ function MachineCard({ summary, index }: MachineCardProps) {
           <div className="text-right">
             <p className="text-[12.5px] font-bold text-indigo-800 uppercase tracking-widest leading-none mb-1.5 drop-shadow-sm">Terakhir</p>
             <p className="text-[12.5px] font-black text-blue-700 drop-shadow-sm">
-              {new Date(summary.latestDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'short' })}
+              {formatIndoDate(summary.latestDate, { day: 'numeric', month: 'short' })}
             </p>
           </div>
         )}
@@ -156,10 +157,10 @@ export default function History({ history, selectedDate }: HistoryProps) {
 
   const { machineGroups, filteredHistory } = React.useMemo(() => {
     // Use selectedDate as the reference point
-    const refDate = new Date(selectedDate);
+    const refDate = parseLocalYMD(selectedDate);
     refDate.setHours(23, 59, 59, 999);
     
-    let startDate = new Date(selectedDate);
+    const startDate = parseLocalYMD(selectedDate);
     startDate.setHours(0, 0, 0, 0);
 
     if (period === "daily") {
@@ -174,7 +175,7 @@ export default function History({ history, selectedDate }: HistoryProps) {
 
     // Filter data that is within the period leading up to selectedDate
     const filtered = history.filter(calc => {
-      const calcDate = new Date(calc.date);
+      const calcDate = parseLocalYMD(calc.date);
       return calcDate >= startDate && calcDate <= refDate;
     });
 
@@ -234,7 +235,7 @@ export default function History({ history, selectedDate }: HistoryProps) {
           existing.totalUtama += calc.utama;
           existing.totalOutput += calc.output;
           existing.count += 1;
-          if (!existing.latestDate || new Date(calc.date) > new Date(existing.latestDate)) {
+          if (!existing.latestDate || parseLocalYMD(calc.date) > parseLocalYMD(existing.latestDate)) {
             existing.latestDate = calc.date;
           }
         }
@@ -249,9 +250,9 @@ export default function History({ history, selectedDate }: HistoryProps) {
         bs: allSummaries.filter(s => s.machine.startsWith("BS")),
         breakdown: allSummaries.filter(s => s.machine === "BREAKDOWN" || s.machine === "BREAK")
       },
-      filteredHistory: filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      filteredHistory: filtered.sort((a, b) => parseLocalYMD(b.date).getTime() - parseLocalYMD(a.date).getTime())
     };
-  }, [history, period]);
+  }, [history, period, selectedDate]);
 
   if (history.length === 0) {
     return (
@@ -297,7 +298,7 @@ export default function History({ history, selectedDate }: HistoryProps) {
           <div>
             <h2 className="text-lg font-black tracking-tight leading-none">Rekap Performa</h2>
             <p className="text-[10px] font-bold text-gray-400 uppercase mt-1">
-              Ref: {new Date(selectedDate).toLocaleDateString("id-ID", { day: 'numeric', month: 'long', year: 'numeric' })}
+              Ref: {formatIndoDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' })}
             </p>
           </div>
         </div>

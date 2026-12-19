@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import { Calculation } from "../App";
 import { cn } from "../lib/utils";
+import { parseLocalYMD, formatIndoDate } from "../lib/dateUtils";
 import { BarChart3, Calendar } from "lucide-react";
 
 interface PerformanceChartsProps {
@@ -24,31 +25,31 @@ export default function PerformanceCharts({ history, selectedDate }: Performance
   const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly" | "quarterly">("weekly");
   const [metric, setMetric] = useState<"input" | "output" | "yield">("yield");
 
-  const refDate = new Date(selectedDate);
+  const refDate = parseLocalYMD(selectedDate);
   refDate.setHours(23, 59, 59, 999);
   
   const days = timeframe === "daily" ? 0 : timeframe === "weekly" ? 6 : timeframe === "monthly" ? 29 : 89;
-  const startDate = new Date(selectedDate);
+  const startDate = parseLocalYMD(selectedDate);
   startDate.setHours(0, 0, 0, 0);
   startDate.setDate(startDate.getDate() - days);
 
   // Filter and sort history relative to selectedDate
   const chartData = history
     .filter(calc => {
-      const calcDate = new Date(calc.date);
+      const calcDate = parseLocalYMD(calc.date);
       return calcDate >= startDate && calcDate <= refDate;
     })
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .sort((a, b) => parseLocalYMD(a.date).getTime() - parseLocalYMD(b.date).getTime())
     .map(calc => {
       // Calculate yield as Utama / Input as requested
       const yieldVal = calc.input > 0 ? (calc.utama / calc.input) * 100 : 0;
       
       return {
-        date: new Date(calc.date).toLocaleDateString("id-ID", { day: 'numeric', month: 'short' }),
+        date: formatIndoDate(calc.date, { day: 'numeric', month: 'short' }),
         input: calc.input,
         output: calc.output,
         yield: yieldVal,
-        fullDate: new Date(calc.date).toLocaleDateString("id-ID")
+        fullDate: formatIndoDate(calc.date, { day: 'numeric', month: 'numeric', year: 'numeric' })
       };
     });
 

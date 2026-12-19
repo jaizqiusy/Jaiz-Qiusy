@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { toJpeg } from "html-to-image";
+import { parseLocalYMD, formatIndoDate } from "../lib/dateUtils";
 
 interface OrderUrgentProps {
   orderList: OrderUrgentData[];
@@ -103,8 +104,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
       return orderList[0].yesterdayLabel.toUpperCase();
     }
     try {
-      const parts = selectedDate.split("-").map(Number);
-      const d = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
+      const d = selectedDate ? parseLocalYMD(selectedDate) : new Date();
       d.setDate(d.getDate() - 1);
       const months = ["JAN", "FEB", "MAR", "APR", "MEI", "JUN", "JUL", "AGU", "SEP", "OKT", "NOV", "DES"];
       return `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
@@ -118,8 +118,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
       return orderList[0].todayLabel.toUpperCase();
     }
     try {
-      const parts = selectedDate.split("-").map(Number);
-      const d = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
+      const d = selectedDate ? parseLocalYMD(selectedDate) : new Date();
       const months = ["JAN", "FEB", "MAR", "APR", "MEI", "JUN", "JUL", "AGU", "SEP", "OKT", "NOV", "DES"];
       return `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
     } catch {
@@ -891,7 +890,7 @@ export default function OrderUrgent({ orderList, selectedDate, lastSync }: Order
             </p>
           </div>
           <div className="text-right text-[11px] text-indigo-200">
-            <p className="font-bold text-white uppercase tracking-wider">{new Date(selectedDate).toLocaleDateString("id-ID", { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+            <p className="font-bold text-white uppercase tracking-wider">{formatIndoDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
             <p className="text-[10px] opacity-80 mt-0.5">Dicetak: {new Date().toLocaleTimeString("id-ID")}</p>
           </div>
         </div>
