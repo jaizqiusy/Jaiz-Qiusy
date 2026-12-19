@@ -126,8 +126,8 @@ export default function App() {
       return [];
     }
   });
-  const [isRealtimeMinimized, setIsRealtimeMinimized] = useState(false);
-  const [isGergajiMinimized, setIsGergajiMinimized] = useState(false);
+  const [isRealtimeMinimized, setIsRealtimeMinimized] = useState(true);
+  const [isGergajiMinimized, setIsGergajiMinimized] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncSuccess, setSyncSuccess] = useState<boolean>(false);
@@ -895,17 +895,17 @@ export default function App() {
         </motion.div>
       </main>
 
-      {/* Realtime Bottom Bar (Floating sticky bar across other tabs) */}
+      {/* Realtime Bottom Bar (Balon Mengambang Simbol Petir di kanan bawah) */}
       <RealtimeBottomBar 
         data={realtimeData}
         onOpenRealtime={() => handleTabChange("realtime")}
         isVisible={activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order"}
         isMinimized={isRealtimeMinimized}
         onToggleMinimize={setIsRealtimeMinimized}
-        bottomClass="bottom-[3.8rem]"
+        bottomClass="bottom-[4.4rem]"
       />
 
-      {/* Ganti Gergaji Bottom Bar (Sheet "Gergaji Desember") */}
+      {/* Ganti Gergaji Bottom Bar (Balon Mengambang Simbol Gergaji di kiri bawah) */}
       <GergajiBottomBar 
         data={gergajiData}
         selectedDate={selectedDate}
@@ -914,11 +914,7 @@ export default function App() {
         isMinimized={isGergajiMinimized}
         onToggleMinimize={setIsGergajiMinimized}
         minimizedPosition="left"
-        bottomClass={
-          (activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order" && realtimeData.length > 0 && !isRealtimeMinimized)
-            ? "bottom-[7.6rem]"
-            : "bottom-[3.8rem]"
-        }
+        bottomClass="bottom-[4.4rem]"
       />
 
       {/* Bottom Navigation */}
