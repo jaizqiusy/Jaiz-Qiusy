@@ -168,7 +168,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
       <div className="space-y-2.5">
         <div 
           onClick={openDatePicker}
-          className="relative bg-white/95 backdrop-blur-sm rounded-[20px] shadow-[0_6px_20px_rgba(30,41,59,0.05)] px-3.5 py-2.5 flex items-center justify-between border border-white cursor-pointer hover:shadow-[0_8px_24px_rgba(30,41,59,0.08)] transition-all"
+          className="relative bg-white/85 backdrop-blur-md rounded-[20px] shadow-[0_8px_24px_rgba(15,23,42,0.12)] px-3.5 py-2.5 flex items-center justify-between border border-white/80 cursor-pointer hover:bg-white/95 transition-all"
         >
           <div className="flex items-center min-w-0">
             <div className="w-8 h-8 rounded-xl bg-purple-50 border border-purple-200/80 flex items-center justify-center text-[#7C3AED] shrink-0">
@@ -208,7 +208,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
                 "px-4 py-2 rounded-xl text-[11px] font-black whitespace-nowrap transition-all border shrink-0",
                 selectedMachine === m 
                   ? "bg-[#0B132B] text-white border-[#0B132B] shadow-[0_4px_12px_rgba(11,19,43,0.22)]" 
-                  : "bg-white/95 text-slate-500 border-white shadow-[0_2px_10px_rgba(30,41,59,0.04)] hover:text-slate-800"
+                  : "bg-white/85 backdrop-blur-md text-slate-700 border-white/80 shadow-[0_4px_12px_rgba(15,23,42,0.1)] hover:bg-white hover:text-slate-900"
               )}
             >
               {m}
@@ -265,7 +265,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
       </div>
 
       {/* Unified Production Monitor Frame */}
-      <div className="bg-white/95 backdrop-blur-sm rounded-[28px] shadow-[0_8px_28px_rgba(30,41,59,0.06)] border border-white overflow-hidden">
+      <div className="bg-white/88 backdrop-blur-md rounded-[28px] shadow-[0_10px_30px_rgba(15,23,42,0.14)] border border-white/80 overflow-hidden">
         {/* Unified Header matching the mockup */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100/80">
           <div className="flex items-center gap-3.5">

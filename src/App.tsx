@@ -543,9 +543,20 @@ export default function App() {
     <div className={cn(
       "h-[100dvh] w-full text-[#1a1a1a] font-sans flex flex-col max-w-md mx-auto shadow-2xl relative overflow-hidden",
       activeTab === "dashboard"
-        ? "bg-gradient-to-b from-[#EAEFFB] via-[#F2F5FC] to-[#E6ECFA]"
+        ? "bg-[#E6ECFA]"
         : "bg-[#F4F7FE]"
     )}>
+      {/* Beranda Background Image */}
+      {activeTab === "dashboard" && (
+        <div className="absolute inset-0 z-0 pointer-events-none select-none overflow-hidden">
+          <img
+            src="/assets/aistudio/building-hero_654eddcc.jpg"
+            alt="Latar Belakang Pabrik Sawmill"
+            className="w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-white/35 via-[#EEF3FC]/25 to-[#0F172A]/25" />
+        </div>
+      )}
       {/* Header */}
       <header className={cn(
         "relative shrink-0 transition-colors duration-300",
@@ -678,7 +689,7 @@ export default function App() {
         ) : activeTab === "dashboard" ? (
           <div className="space-y-2.5">
             {/* Top Brand Card */}
-            <div className="bg-white/95 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_6px_20px_rgba(30,41,59,0.06)] border border-white flex items-center justify-between">
+            <div className="bg-white/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] border border-white/80 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-white shadow-[0_2px_10px_rgba(15,23,42,0.08)] border border-slate-100 flex items-center justify-center p-2 shrink-0">
                   <div className="flex items-end gap-1 h-full w-full">
@@ -706,7 +717,7 @@ export default function App() {
             </div>
 
             {/* Soft Lavender-Blue Slogan Banner */}
-            <div className="bg-gradient-to-r from-[#D7E2FD] via-[#E1DDFD] to-[#D4E2FD] rounded-[22px] px-3.5 py-2.5 shadow-[0_6px_18px_rgba(99,102,241,0.08)] border border-white/80 relative overflow-hidden flex items-center justify-between gap-2">
+            <div className="bg-gradient-to-r from-[#D7E2FD]/85 via-[#E1DDFD]/85 to-[#D4E2FD]/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_22px_rgba(15,23,42,0.12)] border border-white/80 relative overflow-hidden flex items-center justify-between gap-2">
               <svg
                 className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
                 viewBox="0 0 400 100"
