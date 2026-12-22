@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   Trophy, 
@@ -56,6 +56,8 @@ import {
   cleanupLegacyStorage 
 } from "./lib/safeStorage";
 import { getLocalTodayDateStr, parseLocalYMD, formatIndoDate } from "./lib/dateUtils";
+import bannerContainersIcon from "./assets/images/banner_containers_icon_1797572118805.jpg";
+import bannerTimberIcon from "./assets/images/banner_timber_logs_icon_1797572119031.jpg";
 
 export type Calculation = {
   id: string;
@@ -146,11 +148,11 @@ export default function App() {
     }
   };
 
-  const filteredHistory = history.filter(calc => {
+  const filteredHistory = useMemo(() => history.filter(calc => {
     // Ensure both are in YYYY-MM-DD format for comparison
     const calcDate = calc.date.includes('T') ? getLocalTodayDateStr(new Date(calc.date)) : calc.date;
     return calcDate === selectedDate;
-  });
+  }), [history, selectedDate]);
 
   const selectedDateRef = useRef(selectedDate);
   useEffect(() => {
@@ -192,7 +194,9 @@ export default function App() {
   const lastSyncTimeRef = useRef<number>(0);
   const lastDataHashRef = useRef<string>(safeGetItem("rendemen_last_data_hash") || "");
   const lastDowntimeHashRef = useRef<string>(safeGetItem("rendemen_last_downtime_hash") || "");
+  const lastOrderHashRef = useRef<string>(safeGetItem("rendemen_last_order_hash") || "");
   const lastRealtimeHashRef = useRef<string>(safeGetItem("rendemen_last_realtime_hash") || "");
+  const lastGergajiHashRef = useRef<string>(safeGetItem("rendemen_last_gergaji_hash") || "");
 
   const resolveAutoSelectedDate = useCallback((records: Calculation[], todayStr: string) => {
     if (isUserPickedDateRef.current || records.length === 0) return;
@@ -249,81 +253,98 @@ export default function App() {
       if (forceRefresh) {
         clearClientCsvCache();
         try {
-          fetch('/api/clear-cache', { method: 'POST' }).catch(() => {});
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 1500);
+          await fetch('/api/clear-cache', { method: 'POST', signal: controller.signal }).catch(() => {});
+          clearTimeout(t);
         } catch (_) {}
       }
 
+      // fetchDowntimeData reuses DATABASE APPSCRIPT in-flight promise started by fetchSheetData(forceRefresh)
       const [data, downtimeDataRes, orderUrgentRes, realtimeRes, gergajiRes] = await Promise.all([
         fetchSheetData(forceRefresh).catch((err) => {
           console.warn("fetchSheetData warning:", err?.message || err);
           return [];
         }),
-        fetchDowntimeData(forceRefresh).catch(() => []),
+        fetchDowntimeData(false).catch(() => []),
         fetchOrderUrgentData(targetDateStr, forceRefresh).catch(() => []),
         fetchRealtimeTodayData(forceRefresh).catch(() => []),
         fetchGergajiData(forceRefresh).catch(() => [])
       ]);
+
+      lastSyncTimeRef.current = Date.now();
       
       // Read previous cache states BEFORE updating storage
       const prevDataHash = lastDataHashRef.current || safeGetItem("rendemen_last_data_hash");
       const prevDowntimeStr = safeGetItem("rendemen_last_downtime_data");
       const prevDowntimeHash = lastDowntimeHashRef.current || safeGetItem("rendemen_last_downtime_hash");
+      const prevOrderHash = lastOrderHashRef.current || safeGetItem("rendemen_last_order_hash");
       const prevRealtimeCache = safeGetItem("rendemen_last_realtime_data");
       const prevRealtimeHash = lastRealtimeHashRef.current || safeGetItem("rendemen_last_realtime_hash");
+      const prevGergajiHash = lastGergajiHashRef.current || safeGetItem("rendemen_last_gergaji_hash");
 
-      let finalDowntime = downtimeDataRes;
-      if (finalDowntime.length === 0) {
+      const currentDowntimeHash = computeDataHash(downtimeDataRes);
+      const currentOrderHash = computeDataHash(orderUrgentRes);
+      const currentRealtimeHash = computeDataHash(realtimeRes);
+      const currentGergajiHash = computeDataHash(gergajiRes);
+
+      if (downtimeDataRes.length === 0) {
         if (prevDowntimeStr) {
           try {
-            finalDowntime = JSON.parse(prevDowntimeStr);
+            const parsed = JSON.parse(prevDowntimeStr);
+            if (parsed.length > 0) setDowntime(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else {
-        safeSetItem("rendemen_last_downtime_data", JSON.stringify(finalDowntime));
+      } else if (prevDowntimeHash !== currentDowntimeHash) {
+        safeSetItem("rendemen_last_downtime_data", JSON.stringify(downtimeDataRes));
+        setDowntime(downtimeDataRes);
       }
-      setDowntime(finalDowntime);
 
-      let finalOrderUrgent = orderUrgentRes;
-      if (finalOrderUrgent.length === 0) {
+      if (orderUrgentRes.length === 0) {
         const prevOrderStr = safeGetItem("rendemen_last_order_data");
         if (prevOrderStr) {
           try {
-            finalOrderUrgent = JSON.parse(prevOrderStr);
+            const parsed = JSON.parse(prevOrderStr);
+            if (parsed.length > 0) setOrderUrgent(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else {
-        safeSetItem("rendemen_last_order_data", JSON.stringify(finalOrderUrgent));
+      } else if (prevOrderHash !== currentOrderHash) {
+        safeSetItem("rendemen_last_order_data", JSON.stringify(orderUrgentRes));
+        safeSetItem("rendemen_last_order_hash", currentOrderHash);
+        lastOrderHashRef.current = currentOrderHash;
+        setOrderUrgent(orderUrgentRes);
       }
-      setOrderUrgent(finalOrderUrgent);
 
-      let finalRealtime = realtimeRes;
-      if (finalRealtime.length === 0) {
+      if (realtimeRes.length === 0) {
         if (prevRealtimeCache) {
           try {
-            finalRealtime = JSON.parse(prevRealtimeCache);
+            const parsed = JSON.parse(prevRealtimeCache);
+            if (parsed.length > 0) setRealtimeData(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else {
-        safeSetItem("rendemen_last_realtime_data", JSON.stringify(finalRealtime));
+      } else if (prevRealtimeHash !== currentRealtimeHash) {
+        safeSetItem("rendemen_last_realtime_data", JSON.stringify(realtimeRes));
+        setRealtimeData(realtimeRes);
       }
-      setRealtimeData(finalRealtime);
 
-      let finalGergaji = gergajiRes;
-      if (finalGergaji.length === 0) {
+      if (gergajiRes.length === 0) {
         const prevGergajiStr = safeGetItem("rendemen_last_gergaji_data");
         if (prevGergajiStr) {
           try {
-            finalGergaji = JSON.parse(prevGergajiStr);
+            const parsed = JSON.parse(prevGergajiStr);
+            if (parsed.length > 0) setGergajiData(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else {
-        safeSetItem("rendemen_last_gergaji_data", JSON.stringify(finalGergaji));
+      } else if (prevGergajiHash !== currentGergajiHash) {
+        safeSetItem("rendemen_last_gergaji_data", JSON.stringify(gergajiRes));
+        safeSetItem("rendemen_last_gergaji_hash", currentGergajiHash);
+        lastGergajiHashRef.current = currentGergajiHash;
+        setGergajiData(gergajiRes);
       }
-      setGergajiData(finalGergaji);
       
       if (data.length === 0) {
         // If we already have history from cache, keep it smoothly
-        if (!isAutoRefresh && history.length === 0) {
+        if (!isAutoRefresh && historyRef.current.length === 0) {
           setSyncError("Tidak ada data ditemukan di Google Sheet.");
         }
         setIsSyncing(false);
@@ -331,12 +352,8 @@ export default function App() {
         return;
       }
 
-      lastSyncTimeRef.current = Date.now();
-
       // Compute lightweight signatures/hashes instead of saving multi-megabyte raw JSON
       const currentDataHash = computeDataHash(data);
-      const currentDowntimeHash = computeDataHash(downtimeDataRes);
-      const currentRealtimeHash = computeDataHash(realtimeRes);
       
       const todayDateStr = getLocalTodayDateStr(); // YYYY-MM-DD local
       const lastDailyNotifDate = safeGetItem("rendemen_last_daily_notif_date");
@@ -488,25 +505,20 @@ export default function App() {
     };
   }, [handleSync]);
 
-  const [lastSync, setLastSync] = useState<string | null>(null);
+  const [lastSync, setLastSync] = useState<string | null>(() => safeGetItem("rendemen_last_sync"));
+  const hasMountedHistorySaveRef = useRef(false);
 
-  // Load history from localStorage on mount & clean up legacy bloated keys
+  // Clean up legacy bloated localStorage keys once on mount
   useEffect(() => {
     cleanupLegacyStorage();
-    const saved = safeGetItem("rendemen_history");
-    const savedSync = safeGetItem("rendemen_last_sync");
-    if (saved) {
-      try {
-        setHistory(JSON.parse(saved));
-      } catch (e) {
-        console.error("Failed to parse history", e);
-      }
-    }
-    if (savedSync) setLastSync(savedSync);
   }, []);
 
-  // Save history to localStorage safely whenever it changes
+  // Save history to localStorage safely whenever it changes (skip redundant initial mount write)
   useEffect(() => {
+    if (!hasMountedHistorySaveRef.current) {
+      hasMountedHistorySaveRef.current = true;
+      return;
+    }
     try {
       // Keep offline cache compact (< 300KB) by saving manual entries and active records
       const offlineHistory = history
@@ -525,18 +537,17 @@ export default function App() {
   const addCalculation = (calc: Omit<Calculation, "id" | "date" | "timestamp">) => {
     const newCalc: Calculation = {
       ...calc,
-      id: Math.random().toString(36).substr(2, 9),
+      id: Math.random().toString(36).slice(2, 11),
       date: getLocalTodayDateStr(),
       timestamp: Date.now(),
     };
-    const updatedHistory = [newCalc, ...history];
-    setHistory(updatedHistory);
+    setHistory(prev => [newCalc, ...prev]);
     // WhatsApp Notification for manual entry
     sendWhatsAppNotification([newCalc]).catch(e => console.error("WA Notify Error:", e));
   };
 
   const deleteCalculation = (id: string) => {
-    setHistory(history.filter(c => c.id !== id));
+    setHistory(prev => prev.filter(c => c.id !== id));
   };
 
   return (
@@ -731,10 +742,9 @@ export default function App() {
               <div className="relative z-10 flex flex-col items-center shrink-0">
                 <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
                   <img 
-                    src="/src/assets/images/banner_containers_icon_1797572118805.jpg" 
+                    src={bannerContainersIcon} 
                     alt="20 Container"
                     className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
                   />
                 </div>
                 <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">20 CONT</span>
@@ -749,10 +759,9 @@ export default function App() {
               <div className="relative z-10 flex flex-col items-center shrink-0">
                 <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
                   <img 
-                    src="/src/assets/images/banner_timber_logs_icon_1797572119031.jpg" 
+                    src={bannerTimberIcon} 
                     alt="765 M3 Timber"
                     className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
                   />
                 </div>
                 <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">765 M3</span>
@@ -779,10 +788,9 @@ export default function App() {
               <div className="flex flex-col items-center">
                 <div className="bg-white/20 p-0.5 rounded-lg backdrop-blur-sm border border-white/10 overflow-hidden">
                   <img 
-                    src="/src/assets/images/banner_containers_icon_1797572118805.jpg" 
+                    src={bannerContainersIcon} 
                     alt="Container"
                     className="w-6 h-6 object-cover rounded-md"
-                    referrerPolicy="no-referrer"
                   />
                 </div>
                 <span className="text-[7px] font-black mt-0.5">20 CONT</span>
@@ -796,10 +804,9 @@ export default function App() {
               <div className="flex flex-col items-center">
                 <div className="bg-white/20 p-0.5 rounded-lg backdrop-blur-sm border border-white/10 overflow-hidden">
                   <img 
-                    src="/src/assets/images/banner_timber_logs_icon_1797572119031.jpg" 
+                    src={bannerTimberIcon} 
                     alt="Wood"
                     className="w-6 h-6 object-cover rounded-md"
-                    referrerPolicy="no-referrer"
                   />
                 </div>
                 <span className="text-[7px] font-black mt-0.5">765 M3</span>
@@ -912,7 +919,10 @@ export default function App() {
         onOpenRealtime={() => handleTabChange("realtime")}
         isVisible={activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order"}
         isMinimized={isRealtimeMinimized}
-        onToggleMinimize={setIsRealtimeMinimized}
+        onToggleMinimize={(min) => {
+          setIsRealtimeMinimized(min);
+          if (!min) setIsGergajiMinimized(true);
+        }}
         bottomClass="bottom-[4.4rem]"
       />
 
@@ -923,7 +933,10 @@ export default function App() {
         autoFollowToday={!isUserPickedDate}
         isVisible={true}
         isMinimized={isGergajiMinimized}
-        onToggleMinimize={setIsGergajiMinimized}
+        onToggleMinimize={(min) => {
+          setIsGergajiMinimized(min);
+          if (!min) setIsRealtimeMinimized(true);
+        }}
         minimizedPosition="left"
         bottomClass="bottom-[4.4rem]"
       />

@@ -33,7 +33,6 @@ export default function GergajiBottomBar({
   minimizedPosition = "left"
 }: GergajiBottomBarProps) {
   const [internalMinimized, setInternalMinimized] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
   const [activeDate, setActiveDate] = useState<string>(selectedDate);
   const [manualPillDate, setManualPillDate] = useState<string | null>(null);
   const [machineSearch, setMachineSearch] = useState("");
@@ -159,11 +158,6 @@ export default function GergajiBottomBar({
       topMachine,
       reasonTotals
     };
-  }, [dayItems]);
-
-  // Machines with changes > 0 for ticker
-  const activeChangeItems = useMemo(() => {
-    return dayItems.filter(item => item.totalGantiHarian > 0);
   }, [dayItems]);
 
   // Formatted date string (e.g. 18 Des 2026)

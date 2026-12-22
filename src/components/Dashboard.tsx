@@ -18,7 +18,7 @@ import { cn } from "../lib/utils";
 import { motion, AnimatePresence } from "motion/react";
 import { sendCustomWhatsAppNotification } from "../services/notificationService";
 import { formatIndoDate } from "../lib/dateUtils";
-import { cleanupLegacyStorage, clearAllAppCache } from "../lib/safeStorage";
+import { cleanupLegacyStorage, clearAllAppCache, clearBrowserCaches } from "../lib/safeStorage";
 import { clearClientCsvCache } from "../services/sheetService";
 
 interface DashboardProps {
@@ -33,6 +33,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
   const [selectedMachine, setSelectedMachine] = useState("ALL");
   const [detailMachine, setDetailMachine] = useState<any | null>(null);
   const [isSendingWA, setIsSendingWA] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSendWA = async () => {
@@ -535,21 +536,29 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
       {/* Reset Data Section */}
       <div className="pt-4 border-t border-slate-200/70">
         <button 
-          onClick={() => {
-            if (window.confirm("Hapus semua data lokal dan sinkronisasi ulang dari awal?")) {
+          disabled={isResetting}
+          onClick={async () => {
+            if (!window.confirm("Hapus semua data lokal dan sinkronisasi ulang dari awal?")) return;
+            setIsResetting(true);
+            try {
               cleanupLegacyStorage();
               clearAllAppCache();
               clearClientCsvCache();
-              try {
-                fetch('/api/clear-cache', { method: 'POST' }).catch(() => {});
-              } catch (_) {}
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 2000);
+              await Promise.allSettled([
+                clearBrowserCaches(),
+                fetch('/api/clear-cache', { method: 'POST', signal: controller.signal })
+              ]);
+              clearTimeout(timeoutId);
+            } finally {
               window.location.reload();
             }
           }}
-          className="w-full py-3 px-4 bg-white/80 text-red-600 border border-red-100 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-50 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+          className="w-full py-3 px-4 bg-white/80 text-red-600 border border-red-100 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-50 transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
         >
-          <RefreshCw size={14} />
-          Reset Data Lokal & Refresh
+          <RefreshCw size={14} className={cn(isResetting && "animate-spin")} />
+          {isResetting ? "Membersihkan Cache..." : "Reset Data Lokal & Refresh"}
         </button>
         <p className="text-[8px] text-slate-400 text-center mt-2 uppercase font-bold tracking-tighter">
           Gunakan jika data terasa tidak sinkron atau ingin membersihkan cache

@@ -20,7 +20,6 @@ export default function RealtimeBottomBar({
   isMinimized: controlledMinimized,
   onToggleMinimize
 }: RealtimeBottomBarProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
   const [internalMinimized, setInternalMinimized] = useState(false);
 
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : internalMinimized;
@@ -35,15 +34,30 @@ export default function RealtimeBottomBar({
   // Compute metrics
   const summary = useMemo(() => {
     if (data.length === 0) {
-      return { total: 0, topMachine: null as RealtimeTodayData | null, avgSpeed: 0, count: 0 };
+      return { 
+        total: 0, 
+        totalUtama: 0,
+        totalInput: 0,
+        persenUtama: 0,
+        persenTotal: 0,
+        topMachine: null as RealtimeTodayData | null, 
+        avgSpeed: 0, 
+        count: 0 
+      };
     }
     let total = 0;
+    let totalUtama = 0;
+    let totalInput = 0;
     let sumSpeed = 0;
     let speedCount = 0;
     let topMachine: RealtimeTodayData | null = null;
 
     data.forEach(item => {
       total += item.total;
+      totalUtama += item.utama;
+      const inputLog = item.inputAktual > 0 ? item.inputAktual : (item.total > 0 ? item.total / 0.62 : 0);
+      totalInput += inputLog;
+
       if (item.m3PerJam > 0) {
         sumSpeed += item.m3PerJam;
         speedCount++;
@@ -53,8 +67,15 @@ export default function RealtimeBottomBar({
       }
     });
 
+    const persenUtama = totalInput > 0 ? (totalUtama / totalInput) * 100 : 0;
+    const persenTotal = totalInput > 0 ? (total / totalInput) * 100 : 0;
+
     return {
       total,
+      totalUtama,
+      totalInput,
+      persenUtama,
+      persenTotal,
       topMachine,
       avgSpeed: speedCount > 0 ? sumSpeed / speedCount : 0,
       count: data.length
@@ -182,47 +203,121 @@ export default function RealtimeBottomBar({
 
           {/* Drawer Body Content */}
           <div className="mt-2.5 space-y-2.5 flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Quick KPI stats */}
-            <div className="grid grid-cols-3 gap-1.5 text-center shrink-0">
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <div className="text-[9px] uppercase font-bold text-white/50">Total Produksi</div>
-                <div className="text-base font-black text-emerald-400 font-mono mt-0.5">{summary.total.toFixed(2)} m³</div>
+            {/* Quick KPI stats: Output, Utama, % Utama, % Total */}
+            <div className="grid grid-cols-4 gap-1.5 text-center shrink-0">
+              <div className="bg-slate-800/90 rounded-xl p-2 border border-emerald-500/30">
+                <div className="text-[8.5px] uppercase font-bold text-emerald-300/80">Output</div>
+                <div className="text-xs sm:text-sm font-black text-emerald-400 font-mono mt-0.5">
+                  {summary.total.toFixed(2)} <span className="text-[8px] font-normal text-slate-300">m³</span>
+                </div>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <div className="text-[9px] uppercase font-bold text-white/50">Rata Kecepatan</div>
-                <div className="text-base font-black text-cyan-400 font-mono mt-0.5">{summary.avgSpeed.toFixed(2)} m³/h</div>
+              <div className="bg-slate-800/90 rounded-xl p-2 border border-blue-500/30">
+                <div className="text-[8.5px] uppercase font-bold text-blue-300/80">Utama</div>
+                <div className="text-xs sm:text-sm font-black text-blue-400 font-mono mt-0.5">
+                  {summary.totalUtama.toFixed(2)} <span className="text-[8px] font-normal text-slate-300">m³</span>
+                </div>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <div className="text-[9px] uppercase font-bold text-white/50">Mesin Berjalan</div>
-                <div className="text-base font-black text-amber-300 font-mono mt-0.5">{summary.count} Unit</div>
+              <div className="bg-slate-800/90 rounded-xl p-2 border border-blue-500/30">
+                <div className="text-[8.5px] uppercase font-bold text-blue-300/80">% Utama</div>
+                <div className="text-xs sm:text-sm font-black text-blue-300 font-mono mt-0.5">
+                  {summary.persenUtama.toFixed(2)}%
+                </div>
               </div>
+              <div className="bg-slate-800/90 rounded-xl p-2 border border-emerald-500/30">
+                <div className="text-[8.5px] uppercase font-bold text-emerald-300/80">% Total</div>
+                <div className="text-xs sm:text-sm font-black text-emerald-300 font-mono mt-0.5">
+                  {summary.persenTotal.toFixed(2)}%
+                </div>
+              </div>
+            </div>
+
+            {/* Quick sub-info */}
+            <div className="flex items-center justify-between text-[9.5px] text-slate-400 px-1 shrink-0 bg-white/5 py-1 rounded-lg border border-white/5">
+              <span>Rata Kecepatan: <strong className="text-cyan-300 font-mono">{summary.avgSpeed.toFixed(2)} m³/h</strong></span>
+              <span><strong className="text-emerald-400 font-mono">{summary.count}</strong> Mesin Berjalan</span>
             </div>
 
             {/* Subheader */}
-            <div className="flex items-center justify-between text-[11px] font-bold text-white/70 px-1 shrink-0">
-              <span>OUTPUT PRODUKSI PER MESIN</span>
+            <div className="flex items-center justify-between text-[11px] font-bold text-white/80 px-1 shrink-0">
+              <span className="uppercase tracking-wider">RINCIAN DATA PER MESIN</span>
               <span className="text-[10px] text-emerald-400 font-normal">Data live setengah hari</span>
             </div>
 
-            {/* Grid of machines */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 overflow-y-auto pr-1 flex-1 min-h-[140px] max-h-[38vh]">
-              {data.map((item) => (
-                <div 
-                  key={"bottom-bar-" + item.mesin}
-                  className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-2 flex items-center justify-between text-xs transition-colors"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-black text-[11px] flex items-center justify-center">
-                      {item.mesin.replace("BS", "").replace(".", "").trim()}
-                    </span>
-                    <span className="font-bold text-white/90 text-xs">{item.mesin}</span>
+            {/* Grid of machines with Output, Utama, % Utama, % Total */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 overflow-y-auto pr-1 flex-1 min-h-[160px] max-h-[44vh]">
+              {data.map((item, idx) => {
+                const machineNum = item.mesin.replace(/\D/g, "") || String(idx + 1);
+                const inputLog = item.inputAktual > 0 ? item.inputAktual : (item.total > 0 ? item.total / 0.62 : 0);
+                const pctUtama = inputLog > 0 
+                  ? ((item.utama / inputLog) * 100).toFixed(2) + "%" 
+                  : (item.persenUtama || "0.00%");
+                const pctTotal = inputLog > 0 
+                  ? ((item.total / inputLog) * 100).toFixed(2) + "%" 
+                  : (item.persenTotal || "0.00%");
+
+                return (
+                  <div 
+                    key={"bottom-bar-" + item.mesin}
+                    className="bg-slate-900/85 hover:bg-slate-800/90 border border-slate-700/80 hover:border-emerald-500/40 rounded-xl p-2 sm:p-2.5 flex flex-col justify-between transition-all shadow-sm"
+                  >
+                    {/* Top Row: Machine badge & speed */}
+                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-700/60">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-5 h-5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[10px] flex items-center justify-center shrink-0">
+                          {machineNum}
+                        </span>
+                        <span className="font-black text-white text-xs">{item.mesin}</span>
+                      </div>
+                      {item.m3PerJam > 0 && (
+                        <span className="text-[8.5px] text-cyan-300 font-mono bg-cyan-950/70 px-1 py-0.5 rounded border border-cyan-800/40">
+                          {item.m3PerJam.toFixed(2)} m³/h
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 4 Metrics Grid: Output, Utama, % Utama, % Total */}
+                    <div className="grid grid-cols-2 gap-1.5 pt-2">
+                      {/* 1. Output */}
+                      <div className="bg-slate-800/90 rounded-lg p-1.5 border border-slate-700/50">
+                        <div className="text-[8px] uppercase font-bold text-emerald-300/80">Output</div>
+                        <div className="text-emerald-400 font-mono font-black text-[11px] sm:text-xs leading-tight">
+                          {item.total.toFixed(2)} <span className="text-[7.5px] font-normal text-slate-400">m³</span>
+                        </div>
+                      </div>
+
+                      {/* 2. Utama */}
+                      <div className="bg-slate-800/90 rounded-lg p-1.5 border border-slate-700/50">
+                        <div className="text-[8px] uppercase font-bold text-blue-300/80">Utama</div>
+                        <div className="text-blue-400 font-mono font-black text-[11px] sm:text-xs leading-tight">
+                          {item.utama.toFixed(2)} <span className="text-[7.5px] font-normal text-slate-400">m³</span>
+                        </div>
+                      </div>
+
+                      {/* 3. % Utama */}
+                      <div className="bg-slate-800/90 rounded-lg p-1.5 border border-slate-700/50">
+                        <div className="text-[8px] uppercase font-bold text-blue-300/80">% Utama</div>
+                        <div className="text-blue-300 font-mono font-black text-[11px] sm:text-xs leading-tight">
+                          {pctUtama}
+                        </div>
+                      </div>
+
+                      {/* 4. % Total */}
+                      <div className="bg-slate-800/90 rounded-lg p-1.5 border border-slate-700/50">
+                        <div className="text-[8px] uppercase font-bold text-emerald-300/80">% Total</div>
+                        <div className="text-emerald-300 font-mono font-black text-[11px] sm:text-xs leading-tight">
+                          {pctTotal}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Sub-info: Input Log */}
+                    <div className="pt-1.5 mt-1.5 border-t border-slate-700/40 flex items-center justify-between text-[8px] text-slate-400">
+                      <span>Input Log:</span>
+                      <span className="font-mono text-slate-300 font-medium">{inputLog.toFixed(2)} m³</span>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <div className="font-black text-emerald-400 text-xs font-mono">{item.total.toFixed(2)} m³</div>
-                    <div className="text-[9px] text-white/50">Log: {(item.total > 0 ? (item.total / 0.62).toFixed(2) : "0.00")}</div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Footer */}

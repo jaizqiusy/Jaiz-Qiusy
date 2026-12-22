@@ -63,6 +63,25 @@ async function startServer() {
   const sheetsCache: Record<string, { data: string, timestamp: number }> = {};
   const inFlightRequests = new Map<string, Promise<string>>();
   const CACHE_TTL = 30000; // 30 seconds fresh cache
+  const STALE_MAX_AGE = 5 * 60 * 1000; // 5 minutes max stale retention
+  const MAX_CACHE_ENTRIES = 30;
+
+  const pruneSheetsCache = () => {
+    const now = Date.now();
+    const keys = Object.keys(sheetsCache);
+    for (const key of keys) {
+      if (now - sheetsCache[key].timestamp > STALE_MAX_AGE) {
+        delete sheetsCache[key];
+      }
+    }
+    const remainingKeys = Object.keys(sheetsCache);
+    if (remainingKeys.length > MAX_CACHE_ENTRIES) {
+      remainingKeys
+        .sort((a, b) => sheetsCache[a].timestamp - sheetsCache[b].timestamp)
+        .slice(0, remainingKeys.length - MAX_CACHE_ENTRIES)
+        .forEach(k => delete sheetsCache[k]);
+    }
+  };
 
   // Clear cache endpoint
   app.post("/api/clear-cache", (req, res) => {
@@ -72,7 +91,8 @@ async function startServer() {
     }
     inFlightRequests.clear();
     console.log(`Cache cleared (${sheetCount} entries)`);
-    res.json({ success: true, message: "Cache successfully cleared" });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, cleared: sheetCount, message: "Cache successfully cleared" });
   });
 
   // API Proxy Route for Google Sheets CSV (ultra-fast cloud-to-cloud connection with deduplication & stale fallback)
@@ -140,15 +160,18 @@ async function startServer() {
 
       try {
         const csvText = await csvPromise;
-        // Update cache
+        // Update cache and prune stale entries
         sheetsCache[sheet] = { data: csvText, timestamp: Date.now() };
+        pruneSheetsCache();
 
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
         res.setHeader("X-Cache", forceRefresh ? "REFRESH" : "MISS");
         return res.status(200).send(csvText);
       } finally {
-        inFlightRequests.delete(sheet);
+        if (inFlightRequests.get(sheet) === csvPromise) {
+          inFlightRequests.delete(sheet);
+        }
       }
     } catch (err: any) {
       console.warn(`Sheets fetch warning for [${sheet}]:`, err?.message || err);
@@ -178,8 +201,15 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("index.html")) {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      }
+    }));
     app.get("*", (req, res) => {
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

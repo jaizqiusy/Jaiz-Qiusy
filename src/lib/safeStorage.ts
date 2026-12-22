@@ -4,12 +4,11 @@
  */
 
 // Known expendable keys that can be safely purged if storage space is needed
-const EXPENDABLE_PREFIXES = ["rendemen_csv_cache_"];
+const EXPENDABLE_PREFIXES = ["rendemen_csv_cache_", "rendemen_temp_"];
 const EXPENDABLE_EXACT_KEYS = [
   "rendemen_last_raw_data", 
   "rendemen_raw_cache", 
-  "rendemen_backup_raw",
-  "rendemen_temp_"
+  "rendemen_backup_raw"
 ];
 
 /**
@@ -20,6 +19,7 @@ export function cleanupLegacyStorage(): void {
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
     const keysToRemove: string[] = [];
+    const overflowKeysToRemove: string[] = [];
     let totalLength = 0;
 
     for (let i = 0; i < localStorage.length; i++) {
@@ -28,12 +28,30 @@ export function cleanupLegacyStorage(): void {
       const val = localStorage.getItem(key) || "";
       totalLength += (key.length + val.length);
 
+      let isCorruptJson = false;
       if (
+        key === "rendemen_history" ||
+        key === "rendemen_last_downtime_data" ||
+        key === "rendemen_last_order_data" ||
+        key === "rendemen_last_realtime_data" ||
+        key === "rendemen_last_gergaji_data"
+      ) {
+        try {
+          JSON.parse(val);
+        } catch {
+          isCorruptJson = true;
+        }
+      }
+
+      if (
+        isCorruptJson ||
         EXPENDABLE_EXACT_KEYS.includes(key) ||
         EXPENDABLE_PREFIXES.some(prefix => key.startsWith(prefix)) ||
         val.length > 200000 // Individual key > 200KB is oversized for simple offline cache
       ) {
         keysToRemove.push(key);
+      } else if (key.startsWith("rendemen_csv_cache_") || key.includes("_hash")) {
+        overflowKeysToRemove.push(key);
       }
     }
 
@@ -43,20 +61,28 @@ export function cleanupLegacyStorage(): void {
       } catch (_) {}
     });
 
-    // If total storage is still high (> 2.5MB), purge all non-essential cache keys
+    // If total storage is still high (> 2.5MB), purge all non-essential cache keys safely
     if (totalLength > 2500000) {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && (key.startsWith("rendemen_csv_cache_") || key.includes("_hash"))) {
-          try {
-            localStorage.removeItem(key);
-          } catch (_) {}
-        }
-      }
+      overflowKeysToRemove.forEach(k => {
+        try {
+          localStorage.removeItem(k);
+        } catch (_) {}
+      });
     }
   } catch (err) {
     console.warn("Storage cleanup note:", err);
   }
+}
+
+/**
+ * Safely clears browser Cache Storage entries (if any) without throwing.
+ */
+export async function clearBrowserCaches(): Promise<void> {
+  if (typeof window === "undefined" || !("caches" in window)) return;
+  try {
+    const cacheNames = await window.caches.keys();
+    await Promise.all(cacheNames.map(name => window.caches.delete(name)));
+  } catch (_) {}
 }
 
 /**

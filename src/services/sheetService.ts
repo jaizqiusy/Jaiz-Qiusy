@@ -88,6 +88,13 @@ export async function fetchSheetCsvText(
   const encSheet = encodeURIComponent(sheetName);
   const now = Date.now();
 
+  // 0. Evict expired entries from in-memory cache so RAM stays lean
+  for (const key in clientCsvCache) {
+    if (now - clientCsvCache[key].timestamp >= CLIENT_CACHE_TTL * 4) {
+      delete clientCsvCache[key];
+    }
+  }
+
   // 1. Serve from client memory cache if valid and not force refresh
   if (!forceRefresh && clientCsvCache[sheetName] && (now - clientCsvCache[sheetName].timestamp < CLIENT_CACHE_TTL)) {
     return clientCsvCache[sheetName].text;
@@ -159,9 +166,14 @@ export async function fetchSheetCsvText(
       }
     }
 
-    // Fallback: load last cached CSV from localStorage if available
+    // Fallback: load last cached CSV from localStorage if available and valid
     const savedOfflineCsv = safeGetItem(`rendemen_csv_cache_${sheetName}`);
-    if (savedOfflineCsv && savedOfflineCsv.trim().length > 0) {
+    if (
+      savedOfflineCsv &&
+      savedOfflineCsv.trim().length > 0 &&
+      !savedOfflineCsv.includes("<!DOCTYPE html>") &&
+      !savedOfflineCsv.includes("<html")
+    ) {
       console.warn(`Menggunakan cache lokal tersimpan untuk sheet [${sheetName}]`);
       return savedOfflineCsv;
     }
@@ -177,7 +189,9 @@ export async function fetchSheetCsvText(
   try {
     return await fetchPromise;
   } finally {
-    clientInFlight.delete(sheetName);
+    if (clientInFlight.get(sheetName) === fetchPromise) {
+      clientInFlight.delete(sheetName);
+    }
   }
 }
 
@@ -926,7 +940,6 @@ export async function fetchGergajiData(forceRefresh: boolean = false): Promise<G
     let csvText = "";
     const sheetCandidates = [
       "Gergaji Desember",
-      "c",
       "gergaji desember",
       "Gergaji",
       "GANTI GERGAJI SAWMILL DESEMBER 2026"
