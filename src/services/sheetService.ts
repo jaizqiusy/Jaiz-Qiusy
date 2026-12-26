@@ -1,5 +1,5 @@
 import Papa from "papaparse";
-import { safeGetItem, safeSetItem } from "../lib/safeStorage";
+import { safeGetItem, safeSetItem, clearCsvLocalCaches } from "../lib/safeStorage";
 import { normalizeDateToYMD, parseLocalYMD } from "../lib/dateUtils";
 
 export interface SheetData {
@@ -65,11 +65,14 @@ const clientCsvCache: Record<string, { text: string; timestamp: number }> = {};
 const clientInFlight = new Map<string, Promise<string>>();
 const CLIENT_CACHE_TTL = 30000; // 30 seconds memory cache
 
+const MAX_CLIENT_CACHE_ENTRIES = 20;
+
 export function clearClientCsvCache(): void {
   for (const key in clientCsvCache) {
     delete clientCsvCache[key];
   }
   clientInFlight.clear();
+  clearCsvLocalCaches();
 }
 
 /**
@@ -88,11 +91,19 @@ export async function fetchSheetCsvText(
   const encSheet = encodeURIComponent(sheetName);
   const now = Date.now();
 
-  // 0. Evict expired entries from in-memory cache so RAM stays lean
-  for (const key in clientCsvCache) {
-    if (now - clientCsvCache[key].timestamp >= CLIENT_CACHE_TTL * 4) {
+  // 0. Evict expired entries from in-memory cache and cap size so RAM stays lean
+  const cacheKeys = Object.keys(clientCsvCache);
+  for (const key of cacheKeys) {
+    if (now - clientCsvCache[key].timestamp >= CLIENT_CACHE_TTL * 2) {
       delete clientCsvCache[key];
     }
+  }
+  const remainingKeys = Object.keys(clientCsvCache);
+  if (remainingKeys.length > MAX_CLIENT_CACHE_ENTRIES) {
+    remainingKeys
+      .sort((a, b) => clientCsvCache[a].timestamp - clientCsvCache[b].timestamp)
+      .slice(0, remainingKeys.length - MAX_CLIENT_CACHE_ENTRIES)
+      .forEach(k => delete clientCsvCache[k]);
   }
 
   // 1. Serve from client memory cache if valid and not force refresh

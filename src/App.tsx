@@ -53,7 +53,8 @@ import {
   safeSetItem, 
   safeRemoveItem, 
   computeDataHash, 
-  cleanupLegacyStorage 
+  cleanupLegacyStorage,
+  clearBrowserCaches
 } from "./lib/safeStorage";
 import { getLocalTodayDateStr, parseLocalYMD, formatIndoDate } from "./lib/dateUtils";
 import bannerContainersIcon from "./assets/images/banner_containers_icon_1797572118805.jpg";
@@ -137,6 +138,10 @@ export default function App() {
   const [isUserPickedDate, setIsUserPickedDate] = useState<boolean>(false);
 
   const handleTabChange = (tab: TabType) => {
+    if (tab !== "dashboard") {
+      setIsRealtimeMinimized(true);
+      setIsGergajiMinimized(true);
+    }
     setActiveTab(tab);
   };
 
@@ -144,7 +149,7 @@ export default function App() {
     const currentIndex = TABS.indexOf(activeTab);
     const nextIndex = currentIndex + direction;
     if (nextIndex >= 0 && nextIndex < TABS.length) {
-      setActiveTab(TABS[nextIndex]);
+      handleTabChange(TABS[nextIndex]);
     }
   };
 
@@ -179,12 +184,16 @@ export default function App() {
     selectedDateRef.current = newDate;
     setSelectedDate(newDate);
 
-    // Immediately sync Order Urgent to reflect the newly selected date
+    // Immediately sync Order Urgent to reflect the newly selected date (ignore stale responses)
     fetchOrderUrgentData(newDate, false)
       .then((res) => {
+        if (selectedDateRef.current !== newDate) return;
         if (res && res.length > 0) {
           setOrderUrgent(res);
+          const hash = computeDataHash(res);
           safeSetItem("rendemen_last_order_data", JSON.stringify(res));
+          safeSetItem("rendemen_last_order_hash", hash);
+          lastOrderHashRef.current = hash;
         }
       })
       .catch(() => {});
@@ -192,6 +201,7 @@ export default function App() {
 
   const isSyncingRef = useRef(false);
   const lastSyncTimeRef = useRef<number>(0);
+  const syncSuccessTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastDataHashRef = useRef<string>(safeGetItem("rendemen_last_data_hash") || "");
   const lastDowntimeHashRef = useRef<string>(safeGetItem("rendemen_last_downtime_hash") || "");
   const lastOrderHashRef = useRef<string>(safeGetItem("rendemen_last_order_hash") || "");
@@ -252,12 +262,18 @@ export default function App() {
 
       if (forceRefresh) {
         clearClientCsvCache();
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 1500);
         try {
-          const controller = new AbortController();
-          const t = setTimeout(() => controller.abort(), 1500);
-          await fetch('/api/clear-cache', { method: 'POST', signal: controller.signal }).catch(() => {});
+          await Promise.allSettled([
+            clearBrowserCaches(),
+            fetch('/api/clear-cache', { method: 'POST', signal: controller.signal })
+          ]);
+        } catch (_) {
+          // ignore abort / offline
+        } finally {
           clearTimeout(t);
-        } catch (_) {}
+        }
       }
 
       // fetchDowntimeData reuses DATABASE APPSCRIPT in-flight promise started by fetchSheetData(forceRefresh)
@@ -278,9 +294,11 @@ export default function App() {
       const prevDataHash = lastDataHashRef.current || safeGetItem("rendemen_last_data_hash");
       const prevDowntimeStr = safeGetItem("rendemen_last_downtime_data");
       const prevDowntimeHash = lastDowntimeHashRef.current || safeGetItem("rendemen_last_downtime_hash");
+      const prevOrderStr = safeGetItem("rendemen_last_order_data");
       const prevOrderHash = lastOrderHashRef.current || safeGetItem("rendemen_last_order_hash");
       const prevRealtimeCache = safeGetItem("rendemen_last_realtime_data");
       const prevRealtimeHash = lastRealtimeHashRef.current || safeGetItem("rendemen_last_realtime_hash");
+      const prevGergajiStr = safeGetItem("rendemen_last_gergaji_data");
       const prevGergajiHash = lastGergajiHashRef.current || safeGetItem("rendemen_last_gergaji_hash");
 
       const currentDowntimeHash = computeDataHash(downtimeDataRes);
@@ -295,20 +313,21 @@ export default function App() {
             if (parsed.length > 0) setDowntime(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else if (prevDowntimeHash !== currentDowntimeHash) {
+      } else if (prevDowntimeHash !== currentDowntimeHash || !prevDowntimeStr) {
         safeSetItem("rendemen_last_downtime_data", JSON.stringify(downtimeDataRes));
+        safeSetItem("rendemen_last_downtime_hash", currentDowntimeHash);
+        lastDowntimeHashRef.current = currentDowntimeHash;
         setDowntime(downtimeDataRes);
       }
 
       if (orderUrgentRes.length === 0) {
-        const prevOrderStr = safeGetItem("rendemen_last_order_data");
         if (prevOrderStr) {
           try {
             const parsed = JSON.parse(prevOrderStr);
             if (parsed.length > 0) setOrderUrgent(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else if (prevOrderHash !== currentOrderHash) {
+      } else if (prevOrderHash !== currentOrderHash || !prevOrderStr) {
         safeSetItem("rendemen_last_order_data", JSON.stringify(orderUrgentRes));
         safeSetItem("rendemen_last_order_hash", currentOrderHash);
         lastOrderHashRef.current = currentOrderHash;
@@ -322,20 +341,21 @@ export default function App() {
             if (parsed.length > 0) setRealtimeData(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else if (prevRealtimeHash !== currentRealtimeHash) {
+      } else if (prevRealtimeHash !== currentRealtimeHash || !prevRealtimeCache) {
         safeSetItem("rendemen_last_realtime_data", JSON.stringify(realtimeRes));
+        safeSetItem("rendemen_last_realtime_hash", currentRealtimeHash);
+        lastRealtimeHashRef.current = currentRealtimeHash;
         setRealtimeData(realtimeRes);
       }
 
       if (gergajiRes.length === 0) {
-        const prevGergajiStr = safeGetItem("rendemen_last_gergaji_data");
         if (prevGergajiStr) {
           try {
             const parsed = JSON.parse(prevGergajiStr);
             if (parsed.length > 0) setGergajiData(prev => (prev.length === 0 ? parsed : prev));
           } catch (_) {}
         }
-      } else if (prevGergajiHash !== currentGergajiHash) {
+      } else if (prevGergajiHash !== currentGergajiHash || !prevGergajiStr) {
         safeSetItem("rendemen_last_gergaji_data", JSON.stringify(gergajiRes));
         safeSetItem("rendemen_last_gergaji_hash", currentGergajiHash);
         lastGergajiHashRef.current = currentGergajiHash;
@@ -451,7 +471,11 @@ export default function App() {
       }));
       
       if (!isAutoRefresh) {
-        setTimeout(() => setSyncSuccess(false), 3000);
+        if (syncSuccessTimeoutRef.current) clearTimeout(syncSuccessTimeoutRef.current);
+        syncSuccessTimeoutRef.current = setTimeout(() => {
+          setSyncSuccess(false);
+          syncSuccessTimeoutRef.current = null;
+        }, 3000);
       }
     } catch (err: any) {
       console.error("Sync Error:", err?.message || err);
@@ -508,9 +532,15 @@ export default function App() {
   const [lastSync, setLastSync] = useState<string | null>(() => safeGetItem("rendemen_last_sync"));
   const hasMountedHistorySaveRef = useRef(false);
 
-  // Clean up legacy bloated localStorage keys once on mount
+  // Clean up legacy bloated localStorage keys once on mount and clear timers on unmount
   useEffect(() => {
     cleanupLegacyStorage();
+    return () => {
+      if (syncSuccessTimeoutRef.current) {
+        clearTimeout(syncSuccessTimeoutRef.current);
+        syncSuccessTimeoutRef.current = null;
+      }
+    };
   }, []);
 
   // Save history to localStorage safely whenever it changes (skip redundant initial mount write)
@@ -743,16 +773,16 @@ export default function App() {
                 <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
                   <img 
                     src={bannerContainersIcon} 
-                    alt="20 Container"
+                    alt="24 Container"
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">20 CONT</span>
+                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">24 CONT</span>
               </div>
 
               {/* Center Slogan */}
-              <p className="relative z-10 text-[11px] font-black text-[#1E293B] text-center leading-snug tracking-wide uppercase max-w-[180px]">
-                TARGET JELAS - UKURAN PASTI - HASIL NYATA
+              <p className="relative z-10 text-[11px] font-black text-[#1E293B] text-center leading-snug tracking-wide max-w-[190px]">
+                Per <span className="text-orange-600">KUWAT</span> Sinergi Wujudkan Transformasi
               </p>
 
               {/* Right Item */}
@@ -760,11 +790,11 @@ export default function App() {
                 <div className="w-11 h-11 rounded-2xl overflow-hidden shadow-sm border-2 border-white/80 bg-white">
                   <img 
                     src={bannerTimberIcon} 
-                    alt="765 M3 Timber"
+                    alt="890 M3 Timber"
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">765 M3</span>
+                <span className="text-[10px] font-black text-[#0F172A] mt-1 tracking-tight">890 M3</span>
               </div>
             </div>
           </div>
@@ -793,11 +823,11 @@ export default function App() {
                     className="w-6 h-6 object-cover rounded-md"
                   />
                 </div>
-                <span className="text-[7px] font-black mt-0.5">20 CONT</span>
+                <span className="text-[7px] font-black mt-0.5">24 CONT</span>
               </div>
 
-              <p className="text-[10px] font-bold leading-tight opacity-90 max-w-[200px] uppercase tracking-wider">
-                TARGET JELAS • UKURAN PASTI • HASIL NYATA
+              <p className="text-[10px] font-bold leading-tight opacity-95 max-w-[200px] tracking-wider">
+                Per <span className="text-orange-400 font-black">KUWAT</span> Sinergi Wujudkan Transformasi
               </p>
 
               {/* Wood Pile Icon - Right of Slogan */}
@@ -809,7 +839,7 @@ export default function App() {
                     className="w-6 h-6 object-cover rounded-md"
                   />
                 </div>
-                <span className="text-[7px] font-black mt-0.5">765 M3</span>
+                <span className="text-[7px] font-black mt-0.5">890 M3</span>
               </div>
             </div>
 
@@ -917,7 +947,7 @@ export default function App() {
       <RealtimeBottomBar 
         data={realtimeData}
         onOpenRealtime={() => handleTabChange("realtime")}
-        isVisible={activeTab !== "realtime" && activeTab !== "analysis" && activeTab !== "order"}
+        isVisible={activeTab === "dashboard"}
         isMinimized={isRealtimeMinimized}
         onToggleMinimize={(min) => {
           setIsRealtimeMinimized(min);
@@ -931,7 +961,7 @@ export default function App() {
         data={gergajiData}
         selectedDate={selectedDate}
         autoFollowToday={!isUserPickedDate}
-        isVisible={true}
+        isVisible={activeTab === "dashboard"}
         isMinimized={isGergajiMinimized}
         onToggleMinimize={(min) => {
           setIsGergajiMinimized(min);

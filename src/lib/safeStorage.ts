@@ -50,7 +50,7 @@ export function cleanupLegacyStorage(): void {
         val.length > 200000 // Individual key > 200KB is oversized for simple offline cache
       ) {
         keysToRemove.push(key);
-      } else if (key.startsWith("rendemen_csv_cache_") || key.includes("_hash")) {
+      } else if (key.startsWith("rendemen_") && key.includes("_hash")) {
         overflowKeysToRemove.push(key);
       }
     }
@@ -61,7 +61,7 @@ export function cleanupLegacyStorage(): void {
       } catch (_) {}
     });
 
-    // If total storage is still high (> 2.5MB), purge all non-essential cache keys safely
+    // If total storage is still high (> 2.5MB), purge non-essential hash cache keys safely
     if (totalLength > 2500000) {
       overflowKeysToRemove.forEach(k => {
         try {
@@ -82,6 +82,27 @@ export async function clearBrowserCaches(): Promise<void> {
   try {
     const cacheNames = await window.caches.keys();
     await Promise.all(cacheNames.map(name => window.caches.delete(name)));
+  } catch (_) {}
+}
+
+/**
+ * Safely clears only temporary CSV offline caches from localStorage.
+ */
+export function clearCsvLocalCaches(): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && EXPENDABLE_PREFIXES.some(prefix => key.startsWith(prefix))) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach(k => {
+      try {
+        localStorage.removeItem(k);
+      } catch (_) {}
+    });
   } catch (_) {}
 }
 

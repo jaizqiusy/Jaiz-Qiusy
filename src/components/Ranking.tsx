@@ -76,20 +76,20 @@ export default function Ranking({ history }: RankingProps) {
   } | null>(null);
 
   useEffect(() => {
+    let isActive = true;
     const loadOperators = () => {
       fetchOperatorData().then(data => {
-        if (data && data.length > 0) {
-          const newMapping = { ...DEFAULT_OPERATOR_MAPPING };
-          data.forEach(op => {
-            if (op.status_aktif && op.kode_bs) {
-              newMapping[op.kode_bs] = {
-                name: op.nama_lengkap || newMapping[op.kode_bs]?.name || "Unknown Operator",
-                avatar: op.url_foto || newMapping[op.kode_bs]?.avatar || ""
-              };
-            }
-          });
-          setOperatorMapping(newMapping);
-        }
+        if (!isActive || !data || data.length === 0) return;
+        const newMapping = { ...DEFAULT_OPERATOR_MAPPING };
+        data.forEach(op => {
+          if (op.status_aktif && op.kode_bs) {
+            newMapping[op.kode_bs] = {
+              name: op.nama_lengkap || newMapping[op.kode_bs]?.name || "Unknown Operator",
+              avatar: op.url_foto || newMapping[op.kode_bs]?.avatar || ""
+            };
+          }
+        });
+        setOperatorMapping(newMapping);
       }).catch(console.error);
     };
 
@@ -99,6 +99,7 @@ export default function Ranking({ history }: RankingProps) {
     window.addEventListener("focus", handleFocus);
 
     return () => {
+      isActive = false;
       clearInterval(interval);
       window.removeEventListener("focus", handleFocus);
     };

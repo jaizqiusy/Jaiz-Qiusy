@@ -104,6 +104,7 @@ async function startServer() {
     // 1. Serve from memory cache if fresh and not force-refreshing
     if (!forceRefresh && sheetsCache[sheet] && (now - sheetsCache[sheet].timestamp < CACHE_TTL)) {
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("X-Cache", "HIT");
       return res.status(200).send(sheetsCache[sheet].data);
     }
@@ -180,6 +181,7 @@ async function startServer() {
       if (sheetsCache[sheet]?.data) {
         console.log(`Serving stale cached data for [${sheet}]`);
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
         res.setHeader("X-Cache", "STALE-FALLBACK");
         return res.status(200).send(sheetsCache[sheet].data);
       }
