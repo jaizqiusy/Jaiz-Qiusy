@@ -47,7 +47,12 @@ import OrderUrgent from "./components/OrderUrgent";
 import RealtimeToday from "./components/RealtimeToday";
 import RealtimeBottomBar from "./components/RealtimeBottomBar";
 import GergajiBottomBar from "./components/GergajiBottomBar";
-import { sendWhatsAppNotification, sendDowntimeNotification } from "./services/notificationService";
+import { 
+  sendWhatsAppNotification, 
+  checkRendemenComplete, 
+  isDateNotificationAlreadySent, 
+  markDateNotificationSent 
+} from "./services/notificationService";
 import { 
   safeGetItem, 
   safeSetItem, 
@@ -376,13 +381,7 @@ export default function App() {
       const currentDataHash = computeDataHash(data);
       
       const todayDateStr = getLocalTodayDateStr(); // YYYY-MM-DD local
-      const lastDailyNotifDate = safeGetItem("rendemen_last_daily_notif_date");
-      const currentHour = new Date().getHours();
-      
-      // Kirim notif harian otomatis jika auto refresh, waktu >= 19:00, dan belum dikirim hari ini
-      const isDailyNotifDue = isAutoRefresh && currentHour >= 19 && lastDailyNotifDate !== todayDateStr;
-
-      if (isAutoRefresh && !dayRolledOver && !isDailyNotifDue && prevDataHash === currentDataHash && prevDowntimeHash === currentDowntimeHash && prevRealtimeHash === currentRealtimeHash) {
+      if (isAutoRefresh && !dayRolledOver && prevDataHash === currentDataHash && prevDowntimeHash === currentDowntimeHash && prevRealtimeHash === currentRealtimeHash) {
         // Still ensure auto selectedDate stays aligned with latest active date
         resolveAutoSelectedDate(historyRef.current, todayDateStr);
         setLastSync(new Date().toLocaleString("id-ID", { 
@@ -438,27 +437,43 @@ export default function App() {
 
       if (!isAutoRefresh) setSyncSuccess(true);
       
-      if (isAutoRefresh) {
-        if (isDailyNotifDue) {
-          sendWhatsAppNotification(mappedHistory).catch(e => console.error("WA Notify Error:", e));
-          sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
-          safeSetItem("rendemen_last_daily_notif_date", todayDateStr);
-        } else if (currentHour >= 19) {
-          // Jika ada perubahan data dan waktu sudah >= 19:00, kirim notifikasi otomatis
-          if (prevDataHash !== currentDataHash && prevDataHash !== "") {
-            sendWhatsAppNotification(mappedHistory).catch(e => console.error("WA Notify Error:", e));
+      // Inisialisasi riwayat lampau sekali saja agar data lama tidak terkirim ulang
+      const isWaHistoryInit = safeGetItem("rendemen_wa_init_history");
+      if (!isWaHistoryInit) {
+        safeSetItem("rendemen_wa_init_history", "true");
+        mappedHistory.forEach(item => {
+          if (item.date && item.date < todayDateStr) {
+            safeSetItem(`rendemen_wa_sent_${item.date}`, "true");
           }
-          if (prevDowntimeHash !== currentDowntimeHash && prevDowntimeHash !== "") {
-            sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
+        });
+      }
+
+      // Logika Notifikasi WA Rendemen:
+      // Hanya terkirim SEKALI ke nomor WA terdaftar ketika data rendemen SEMUA MESIN sudah terisi dari database pada drive
+      const datesToCheck: string[] = [todayDateStr];
+      const recentUniqueDates = Array.from(new Set(mappedHistory.map(m => m.date).filter(Boolean))).sort().reverse();
+      if (recentUniqueDates[0] && !datesToCheck.includes(recentUniqueDates[0])) {
+        datesToCheck.push(recentUniqueDates[0]);
+      }
+
+      for (const dCandidate of datesToCheck) {
+        const rendemenStatus = checkRendemenComplete(mappedHistory, dCandidate);
+        if (rendemenStatus.isComplete) {
+          const alreadySent = isDateNotificationAlreadySent(dCandidate);
+          if (!alreadySent) {
+            console.log(`[WA NOTIF] Rendemen semua mesin (${rendemenStatus.totalMachines} unit) sudah terisi lengkap untuk tanggal ${dCandidate}. Mengirim notifikasi sekali...`);
+            markDateNotificationSent(dCandidate);
+            safeSetItem("rendemen_last_daily_notif_date", dCandidate);
+            
+            sendWhatsAppNotification(mappedHistory, dCandidate)
+              .then(() => {
+                console.log(`[WA NOTIF] Notifikasi WA berhasil dikirim untuk tanggal ${dCandidate}`);
+              })
+              .catch(e => {
+                console.error("[WA NOTIF] Error saat mengirim notifikasi WA:", e);
+              });
+            break;
           }
-        }
-      } else {
-        // Manual Sync (selalu kirim notifikasi)
-        sendWhatsAppNotification(mappedHistory).catch(e => console.error("WA Notify Error:", e));
-        sendDowntimeNotification(downtimeDataRes).catch(e => console.error("WA Downtime Notify Error:", e));
-        
-        if (currentHour >= 19) {
-          safeSetItem("rendemen_last_daily_notif_date", todayDateStr);
         }
       }
       
@@ -572,8 +587,6 @@ export default function App() {
       timestamp: Date.now(),
     };
     setHistory(prev => [newCalc, ...prev]);
-    // WhatsApp Notification for manual entry
-    sendWhatsAppNotification([newCalc]).catch(e => console.error("WA Notify Error:", e));
   };
 
   const deleteCalculation = (id: string) => {
@@ -730,7 +743,7 @@ export default function App() {
         ) : activeTab === "dashboard" ? (
           <div className="space-y-2.5">
             {/* Top Brand Card */}
-            <div className="bg-white/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] border border-white/80 flex items-center justify-between">
+            <div className="bg-white/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] border border-white/80 flex items-center justify-between text-left">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-white shadow-[0_2px_10px_rgba(15,23,42,0.08)] border border-slate-100 flex items-center justify-center p-2 shrink-0">
                   <div className="flex items-end gap-1 h-full w-full">
@@ -758,7 +771,7 @@ export default function App() {
             </div>
 
             {/* Soft Lavender-Blue Slogan Banner */}
-            <div className="bg-gradient-to-r from-[#D7E2FD]/85 via-[#E1DDFD]/85 to-[#D4E2FD]/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_22px_rgba(15,23,42,0.12)] border border-white/80 relative overflow-hidden flex items-center justify-between gap-2">
+            <div className="bg-gradient-to-r from-[#D7E2FD]/85 via-[#E1DDFD]/85 to-[#D4E2FD]/85 backdrop-blur-md rounded-[22px] px-3.5 py-2.5 shadow-[0_8px_22px_rgba(15,23,42,0.12)] border border-white/80 relative overflow-hidden flex items-center justify-between gap-2 h-[70.28px]">
               <svg
                 className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
                 viewBox="0 0 400 100"
@@ -781,7 +794,7 @@ export default function App() {
               </div>
 
               {/* Center Slogan */}
-              <p className="relative z-10 text-[11px] font-black text-[#1E293B] text-center leading-snug tracking-wide max-w-[190px]">
+              <p className="relative z-10 text-[15px] font-black text-[#1E293B] text-center leading-snug tracking-wide max-w-[190px]">
                 Per <span className="text-orange-600">KUWAT</span> Sinergi Wujudkan Transformasi
               </p>
 

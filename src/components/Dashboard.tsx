@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import { 
   TrendingUp, 
   Scale, 
@@ -11,12 +11,19 @@ import {
   X, 
   Activity, 
   RefreshCw, 
-  Send 
+  Send,
+  CheckCircle,
+  AlertCircle
 } from "lucide-react";
 import { Calculation } from "../App";
 import { cn } from "../lib/utils";
 import { motion, AnimatePresence } from "motion/react";
-import { sendCustomWhatsAppNotification } from "../services/notificationService";
+import { 
+  checkRendemenComplete, 
+  sendWhatsAppNotification, 
+  isDateNotificationAlreadySent, 
+  markDateNotificationSent 
+} from "../services/notificationService";
 import { formatIndoDate } from "../lib/dateUtils";
 import { cleanupLegacyStorage, clearAllAppCache, clearBrowserCaches } from "../lib/safeStorage";
 import { clearClientCsvCache } from "../services/sheetService";
@@ -36,15 +43,40 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
   const [isResetting, setIsResetting] = useState(false);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
 
+  const completionStatus = useMemo(() => {
+    return checkRendemenComplete(history, selectedDate);
+  }, [history, selectedDate]);
+
+  const isAlreadySent = isDateNotificationAlreadySent(selectedDate);
+
   const handleSendWA = async () => {
-    if (!window.confirm("Kirim notifikasi ke grup WhatsApp?")) return;
+    const dateStr = formatIndoDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' });
+
+    // 1. Validasi apakah data rendemen semua mesin sudah terisi lengkap dari database
+    if (!completionStatus.isComplete) {
+      alert(
+        `⚠️ Data rendemen belum lengkap untuk semua mesin!\n\n` +
+        `Tanggal: ${dateStr}\n` +
+        `Mesin terisi: ${completionStatus.filledMachines} dari ${completionStatus.totalMachines || 8} mesin.\n` +
+        `Mesin yang belum lengkap: ${completionStatus.missingMachines.join(", ") || "Belum ada data input/output"}.\n\n` +
+        `Notifikasi WA hanya dikirim sekali ketika data rendemen semua mesin sudah terisi lengkap dari database pada Google Drive.`
+      );
+      return;
+    }
+
+    // 2. Cek apakah notifikasi untuk tanggal ini sudah pernah terkirim
+    let confirmMsg = `Kirim notifikasi selesai ke nomor WhatsApp yang terdaftar?\n\n📅 Tanggal: ${dateStr}\n⚙️ Semua mesin (${completionStatus.totalMachines} unit) sudah terisi lengkap.`;
+    if (isAlreadySent) {
+      confirmMsg = `⚠️ Notifikasi untuk tanggal ${dateStr} sudah pernah terkirim ke no WA yang terdaftar.\n\nApakah Anda yakin ingin mengirim ulang notifikasi?`;
+    }
+
+    if (!window.confirm(confirmMsg)) return;
+
     try {
       setIsSendingWA(true);
-      const appUrl = window.location.origin;
-      const dateStr = formatIndoDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' });
-      const msg = `🚀 RENDEMENKU SUDAH UPDATE 🚀\n📅 Tanggal: ${dateStr}\n** SILAHKAN CEK ,REVIEW DAN ANALISA **\n** RENDEMEN TINGGI BUKAN SEKEDAR ANGKA TAPI BUKTI DARI KERJA KERAS KITA DALAM MENGOPTIMALKAN SETIAP SERPIHAN KAYU **\nBERSAMA KITA BISA\n\n${appUrl}`;
-      await sendCustomWhatsAppNotification(msg);
-      alert("Notifikasi WA berhasil dikirim!");
+      await sendWhatsAppNotification(history, selectedDate);
+      markDateNotificationSent(selectedDate);
+      alert(`✅ Notifikasi WA berhasil dikirim ke nomor yang terdaftar untuk tanggal ${dateStr}!`);
     } catch (error) {
       alert("Gagal mengirim Notifikasi WA.");
     } finally {
@@ -217,15 +249,46 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
           ))}
         </div>
 
-        {/* Primary WhatsApp Notification Button */}
-        <button 
-          onClick={handleSendWA}
-          disabled={isSendingWA}
-          className="w-full py-3.5 px-4 bg-gradient-to-r from-[#22C55E] to-[#16A34A] hover:from-[#16A34A] hover:to-[#15803D] text-white rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(34,197,94,0.3)] active:scale-[0.98]"
-        >
-          <Send size={16} strokeWidth={2.4} className={cn(isSendingWA ? "animate-bounce" : "")} />
-          <span>{isSendingWA ? "Mengirim..." : "Kirim Notif Selesai (WA)"}</span>
-        </button>
+        {/* Primary WhatsApp Notification Button - Hanya muncul ketika rendemen semua mesin pada beranda utama sudah ada datanya */}
+        <AnimatePresence>
+          {completionStatus.isComplete && (
+            <motion.div
+              initial={{ opacity: 0, height: 0, y: -8 }}
+              animate={{ opacity: 1, height: "auto", y: 0 }}
+              exit={{ opacity: 0, height: 0, y: -8 }}
+              transition={{ duration: 0.25 }}
+            >
+              <button 
+                onClick={handleSendWA}
+                disabled={isSendingWA}
+                className={cn(
+                  "w-full py-3.5 px-4 text-white rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(34,197,94,0.3)] active:scale-[0.98] cursor-pointer",
+                  isAlreadySent
+                    ? "bg-gradient-to-r from-[#16A34A] to-[#0D9488] hover:from-[#15803D] hover:to-[#0F766E]"
+                    : "bg-gradient-to-r from-[#22C55E] to-[#16A34A] hover:from-[#16A34A] hover:to-[#15803D]"
+                )}
+                title={
+                  isAlreadySent
+                    ? "Notifikasi sudah terkirim sekali ke nomor WA terdaftar. Klik jika ingin mengirim ulang."
+                    : "Semua 11 mesin beranda sudah ada datanya. Klik untuk kirim notifikasi ke nomor WA terdaftar."
+                }
+              >
+                {isAlreadySent ? (
+                  <CheckCircle size={16} strokeWidth={2.4} className="text-white" />
+                ) : (
+                  <Send size={16} strokeWidth={2.4} className={cn(isSendingWA ? "animate-bounce" : "")} />
+                )}
+                <span>
+                  {isSendingWA 
+                    ? "Mengirim..." 
+                    : isAlreadySent 
+                    ? "Notif Selesai Terkirim (WA)" 
+                    : "Kirim Notif Selesai (WA)"}
+                </span>
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Stat Cards Grid (2x2) */}
