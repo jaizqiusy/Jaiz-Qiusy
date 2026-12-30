@@ -21,39 +21,93 @@ async function startServer() {
     res.json({ status: "ok" });
   });
 
-  // API Route for Fonnte WhatsApp Notification
+  // Deduplication and in-flight lock for Fonnte WhatsApp Notification
+  const recentWaDispatches = new Map<string, { timestamp: number; responseData: any }>();
+  let isWaSendingInFlight = false;
+
+  const pruneWaDispatches = () => {
+    const now = Date.now();
+    for (const [key, val] of recentWaDispatches.entries()) {
+      if (now - val.timestamp > 10 * 60 * 1000) { // 10 minutes retention
+        recentWaDispatches.delete(key);
+      }
+    }
+  };
+
+  // API Route for Fonnte WhatsApp Notification (Ensures single trigger, no duplicate sends)
   app.post("/api/notify-wa", async (req, res) => {
     try {
-      const { message, target } = req.body;
+      const { message, force } = req.body;
       const FONNTE_TOKEN = "ZMmGJ6dN3ZB8qCNKUMMn";
       const DEFAULT_TARGET = "6285725766343,6282165053509,62895323091432,6281276267423";
+
+      if (!message || typeof message !== "string") {
+        return res.status(400).json({ success: false, error: "Pesan notifikasi kosong" });
+      }
 
       if (!FONNTE_TOKEN) {
         console.error("FONNTE_TOKEN is not set");
         return res.status(500).json({ success: false, error: "Configuration error: FONNTE_TOKEN is missing" });
       }
 
-      if (!DEFAULT_TARGET) {
-        return res.status(400).json({ success: false, error: "Target phone number is missing" });
+      // Create a deterministic signature for the message
+      const msgSignature = message.trim();
+      const now = Date.now();
+      const existing = recentWaDispatches.get(msgSignature);
+
+      // Deduplication: If the identical message was sent in the last 60 seconds and not forced, return cached success
+      if (!force && existing && (now - existing.timestamp < 60000)) {
+        console.log("[WA NOTIF] Duplicate trigger suppressed (sent within last 60s):", msgSignature.slice(0, 40));
+        return res.status(200).json({ 
+          success: true, 
+          deduplicated: true, 
+          message: "Notifikasi sudah terkirim sebelumnya (deduplikasi aktif)", 
+          data: existing.responseData 
+        });
       }
 
-      const response = await axios.post(
-        "https://api.fonnte.com/send",
-        {
-          target: DEFAULT_TARGET,
-          message: message,
-          delay: "2",
-          countryCode: "62", // Default to Indonesia
-        },
-        {
-          headers: {
-            Authorization: FONNTE_TOKEN,
-          },
-        }
-      );
+      // Mutex lock: Prevent concurrent overlapping triggers from firing duplicate requests
+      if (isWaSendingInFlight && !force) {
+        console.log("[WA NOTIF] Another WA notification is currently in flight. Suppressing duplicate trigger.");
+        return res.status(200).json({
+          success: true,
+          deduplicated: true,
+          message: "Proses pengiriman notifikasi sedang berlangsung"
+        });
+      }
 
-      res.status(200).json({ success: true, data: response.data });
+      isWaSendingInFlight = true;
+
+      try {
+        const response = await axios.post(
+          "https://api.fonnte.com/send",
+          {
+            target: DEFAULT_TARGET,
+            message: message,
+            delay: "2",
+            countryCode: "62", // Default to Indonesia
+          },
+          {
+            headers: {
+              Authorization: FONNTE_TOKEN,
+            },
+            timeout: 15000,
+          }
+        );
+
+        recentWaDispatches.set(msgSignature, {
+          timestamp: Date.now(),
+          responseData: response.data
+        });
+        pruneWaDispatches();
+
+        console.log("[WA NOTIF] Berhasil dikirim sekali ke Fonnte:", response.data);
+        res.status(200).json({ success: true, deduplicated: false, data: response.data });
+      } finally {
+        isWaSendingInFlight = false;
+      }
     } catch (error: any) {
+      isWaSendingInFlight = false;
       console.error("WhatsApp Notification Error:", error.response?.data || error.message);
       res.status(500).json({ success: false, error: error.message });
     }

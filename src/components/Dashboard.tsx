@@ -50,6 +50,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
   const isAlreadySent = isDateNotificationAlreadySent(selectedDate);
 
   const handleSendWA = async () => {
+    if (isSendingWA) return;
     const dateStr = formatIndoDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' });
 
     // 1. Validasi apakah data rendemen semua mesin sudah terisi lengkap dari database
@@ -74,8 +75,8 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
 
     try {
       setIsSendingWA(true);
-      await sendWhatsAppNotification(history, selectedDate);
       markDateNotificationSent(selectedDate);
+      await sendWhatsAppNotification(history, selectedDate, isAlreadySent);
       alert(`✅ Notifikasi WA berhasil dikirim ke nomor yang terdaftar untuk tanggal ${dateStr}!`);
     } catch (error) {
       alert("Gagal mengirim Notifikasi WA.");

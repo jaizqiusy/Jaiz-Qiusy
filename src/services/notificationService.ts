@@ -30,6 +30,39 @@ export const BERANDA_MACHINES = [
   { id: "BREAKDOWN", label: "Breakdown", match: (m: string) => /^BREAKDOWN$/i.test(m) || /^BREAK$/i.test(m) || /^BD$/i.test(m) }
 ];
 
+function normalizeDateStr(dateStr: string): string {
+  if (!dateStr) return "";
+  return (dateStr.includes("T") ? dateStr.split("T")[0] : dateStr).trim();
+}
+
+/**
+ * Mengecek apakah nama mesin termasuk BS 1 sampai BS 8.
+ */
+export function isBS1To8Machine(machine: string): boolean {
+  const norm = String(machine || "").replace(/[\s._-]+/g, "").toUpperCase();
+  return /^BS[1-8]$/.test(norm);
+}
+
+/**
+ * Menghitung Total Input, Total Output, Total Utama, dan Rendemen Utama
+ * MURNI dari mesin BS 1 sampai BS 8 (tanpa Poni A, Poni B, atau Breakdown).
+ */
+export function calculateBS1To8Totals(dateRecords: Calculation[]) {
+  const bsRecords = dateRecords.filter(item => isBS1To8Machine(item.machine));
+  const totalInput = bsRecords.reduce((acc, curr) => acc + (Number(curr.input) || 0), 0);
+  const totalOutput = bsRecords.reduce((acc, curr) => acc + (Number(curr.output) || 0), 0);
+  const totalUtama = bsRecords.reduce((acc, curr) => acc + (Number(curr.utama) || 0), 0);
+  const avgRendemen = totalInput > 0 ? (totalUtama / totalInput) * 100 : 0;
+
+  return {
+    bsRecords,
+    totalInput,
+    totalOutput,
+    totalUtama,
+    avgRendemen
+  };
+}
+
 /**
  * Memeriksa apakah data rendemen untuk SEMUA MESIN pada BERANDA UTAMA (11 mesin)
  * sudah ada datanya (input > 0 atau output > 0) dari database Google Drive.
@@ -39,15 +72,13 @@ export function checkRendemenComplete(
   data: Calculation[], 
   targetDate: string
 ): RendemenCompletionStatus {
-  const dateRecords = data.filter(item => {
-    const itemDate = item.date.includes("T") ? item.date.split("T")[0] : item.date;
-    return itemDate === targetDate;
-  });
+  const normalizedTarget = normalizeDateStr(targetDate);
+  const dateRecords = data.filter(item => normalizeDateStr(item.date) === normalizedTarget);
 
   if (dateRecords.length === 0) {
     return {
       isComplete: false,
-      targetDate,
+      targetDate: normalizedTarget,
       totalMachines: BERANDA_MACHINES.length,
       filledMachines: 0,
       missingMachines: BERANDA_MACHINES.map(b => b.label),
@@ -76,13 +107,12 @@ export function checkRendemenComplete(
 
   const isComplete = missingMachines.length === 0 && filledCount === BERANDA_MACHINES.length;
 
-  const totalInput = dateRecords.reduce((acc, curr) => acc + (curr.input || 0), 0);
-  const totalOutput = dateRecords.reduce((acc, curr) => acc + (curr.output || 0), 0);
-  const avgRendemen = totalInput > 0 ? (totalOutput / totalInput) * 100 : 0;
+  // Total input, output, dan rendemen utama dihitung murni dari BS 1 s/d BS 8
+  const { totalInput, totalOutput, avgRendemen } = calculateBS1To8Totals(dateRecords);
 
   return {
     isComplete,
-    targetDate,
+    targetDate: normalizedTarget,
     totalMachines: BERANDA_MACHINES.length,
     filledMachines: filledCount,
     missingMachines,
@@ -108,49 +138,76 @@ export function markDateNotificationSent(dateStr: string): void {
   safeSetItem(`rendemen_wa_sent_${dateStr}`, "true");
 }
 
+// Client-side in-flight promise and cooldown tracker to ensure single-trigger dispatch
+let inFlightSendPromise: Promise<any> | null = null;
+let lastDispatchedSignature = "";
+let lastDispatchedAt = 0;
+
 /**
  * Mengirim notifikasi WA selesai rendemen ke nomor terdaftar.
- * Pesan merangkum kelengkapan semua 11 mesin beranda utama, total input/output, dan rendemen.
+ * Total Input yang dipakai adalah JUMLAH DARI BS 1 SAMPAI 8.
+ * Format teks bold WhatsApp menggunakan tanda bintang tunggal (*).
+ * Terkirim dengan SEKALI TRIGGER SEKALI (single-trigger guaranteed).
  */
-export async function sendWhatsAppNotification(data: Calculation[], targetDateStr?: string) {
+export async function sendWhatsAppNotification(
+  data: Calculation[], 
+  targetDateStr?: string,
+  force = false
+) {
   if (!data || data.length === 0) return;
 
   const todayStr = getLocalTodayDateStr();
-  let dateToNotify = targetDateStr || todayStr;
+  let dateToNotify = normalizeDateStr(targetDateStr || todayStr);
 
   // Jika tanggal yang diminta tidak memiliki data, cari tanggal terbaru yang valid
-  let dateRecords = data.filter(item => item.date === dateToNotify);
+  let dateRecords = data.filter(item => normalizeDateStr(item.date) === dateToNotify);
   if (dateRecords.length === 0) {
-    const activeDates = Array.from(new Set(data.filter(i => i.input > 0 || i.output > 0).map(i => i.date))).sort().reverse();
+    const activeDates = Array.from(
+      new Set(
+        data
+          .filter(i => (i.input || 0) > 0 || (i.output || 0) > 0)
+          .map(i => normalizeDateStr(i.date))
+          .filter(Boolean)
+      )
+    ).sort().reverse();
     if (activeDates.length > 0) {
       dateToNotify = activeDates[0];
-      dateRecords = data.filter(item => item.date === dateToNotify);
+      dateRecords = data.filter(item => normalizeDateStr(item.date) === dateToNotify);
     }
   }
 
   if (dateRecords.length === 0) return;
 
-  const totalInput = dateRecords.reduce((acc, curr) => acc + (curr.input || 0), 0);
-  const totalOutput = dateRecords.reduce((acc, curr) => acc + (curr.output || 0), 0);
-  const totalUtama = dateRecords.reduce((acc, curr) => acc + (curr.utama || 0), 0);
-  const rendemenUtama = totalInput > 0 ? (totalUtama / totalInput) * 100 : (totalInput > 0 ? (totalOutput / totalInput) * 100 : 0);
+  // Kunci status tanggal segera terkirim agar proses lain (background sync) tidak memicu kiriman duplikat
+  markDateNotificationSent(dateToNotify);
+
+  // Total input, output, dan rendemen utama dihitung murni dari mesin BS 1 sampai BS 8
+  const { bsRecords, totalInput, totalOutput, avgRendemen: rendemenUtama } = calculateBS1To8Totals(dateRecords);
+
+  if (bsRecords.length === 0) {
+    console.warn(`[WA NOTIF] Tidak ditemukan data BS 1-8 untuk tanggal ${dateToNotify}. Pengiriman dibatalkan agar tidak salah hitung.`);
+    return;
+  }
+
+  console.log(
+    `[WA NOTIF] Kalkulasi BS 1-8 (${bsRecords.length} unit) tgl ${dateToNotify}: ` +
+    `Input=${totalInput.toFixed(2)} M³, Output=${totalOutput.toFixed(2)} M³, Rendemen=${rendemenUtama.toFixed(2)}%`
+  );
 
   const formattedDate = formatIndoDate(dateToNotify, { day: "numeric", month: "long", year: "numeric" });
-  const appUrl = typeof window !== "undefined" ? window.location.origin : "https://jaiz-qiusy.vercel.app";
 
   let msg = "🚀 RENDEMENKU SUDAH SELESAI & LENGKAP 🚀\n";
   msg += `📅 Tanggal: ${formattedDate}\n`;
   msg += `⚙️ Status: Semua Mesin Beranda Sudah Terisi (11 Unit: BS 1-8, Poni A/B, Breakdown)\n`;
-  msg += `📥 Total Input: ${totalInput.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M³\n`;
+  msg += `📥 Total Input (BS 1-8): ${totalInput.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M³\n`;
   msg += `📤 Total Output: ${totalOutput.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M³\n`;
   msg += `📊 Rendemen Utama: ${rendemenUtama.toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%\n\n`;
-  msg += "** SILAHKAN CEK, REVIEW DAN ANALISA **\n";
-  msg += "** Per KUWAT Sinergi Wujudkan Transformasi **\n";
-  msg += "** RENDEMEN TINGGI BUKAN SEKEDAR ANGKA TAPI BUKTI DARI KERJA KERAS KITA DALAM MENGOPTIMALKAN SETIAP SERPIHAN KAYU **\n";
-  msg += "BERSAMA KITA BISA\n\n";
-  msg += appUrl;
+  msg += "* SILAHKAN CEK, REVIEW DAN ANALISA *\n";
+  msg += "* Per KUWAT Sinergi Wujudkan Transformasi *\n";
+  msg += "* RENDEMEN TINGGI BUKAN SEKEDAR ANGKA TAPI BUKTI DARI KERJA KERAS KITA DALAM MENGOPTIMALKAN SETIAP SERPIHAN KAYU *\n";
+  msg += "BERSAMA KITA BISA";
 
-  return sendCustomWhatsAppNotification(msg);
+  return sendCustomWhatsAppNotification(msg, force);
 }
 
 /**
@@ -174,38 +231,51 @@ export async function sendDowntimeNotification(data: DowntimeData[]) {
   return sendCustomWhatsAppNotification(msg);
 }
 
-export async function sendCustomWhatsAppNotification(message: string) {
-  const FONNTE_TOKEN = "ZMmGJ6dN3ZB8qCNKUMMn";
-  const DEFAULT_TARGET = "6285725766343,6282165053509,62895323091432,6281276267423";
+/**
+ * Mengirim pesan WA sekali trigger ke server proxy /api/notify-wa.
+ * Menghilangkan request langsung dari browser ke Fonnte yang menyebabkan CORS error
+ * dan double trigger akibat fallback.
+ */
+export async function sendCustomWhatsAppNotification(message: string, force = false) {
+  if (!message || !message.trim()) return;
 
-  try {
-    const response = await axios.post(
-      "https://api.fonnte.com/send",
-      { target: DEFAULT_TARGET, message: message, delay: "2", countryCode: "62" },
-      { headers: { Authorization: FONNTE_TOKEN } }
-    );
-    console.log("Direct Custom WA request:", response.data);
-    if (response.data && response.data.status === false) {
-       console.warn("Fonnte Direct API Issue:", response.data.reason);
-       throw new Error(response.data.reason || "Fonnte API returned status false");
-    }
-    return response.data;
-  } catch (error) {
-    console.info("Direct custom call failed, trying fallback...", error);
-    try {
-      const response = await axios.post("/api/notify-wa", {
-        message: message
-      });
-      console.log("Fallback Custom WA Notification response:", response.data);
-      if (response.data && response.data.data && response.data.data.status === false) {
-         console.warn("Fonnte Fallback API Issue:", response.data.data.reason);
-         return { status: false, reason: response.data.data.reason };
-      }
-      return response.data;
-    } catch (fallbackError: any) {
-      const errorMessage = fallbackError?.response?.data?.reason || fallbackError?.message || String(fallbackError);
-      console.warn("Failed to send Custom WA notification:", errorMessage);
-      return { status: false, reason: errorMessage };
-    }
+  const signature = message.trim();
+  const now = Date.now();
+
+  // 1. Debounce pencegahan trigger berulang untuk pesan yang sama dalam 20 detik
+  if (!force && lastDispatchedSignature === signature && (now - lastDispatchedAt < 20000)) {
+    console.log("[WA NOTIF CLIENT] Trigger dibatalkan: pesan yang sama baru saja dikirim dalam 20 detik.");
+    return { success: true, deduplicated: true, message: "Pesan sudah terkirim (cooldown)" };
   }
+
+  // 2. Kunci in-flight: jika ada pengiriman yang sedang berjalan, gunakan Promise yang sama
+  if (inFlightSendPromise && !force) {
+    console.log("[WA NOTIF CLIENT] Menggunakan pengiriman aktif (in-flight dispatch lock)...");
+    return inFlightSendPromise;
+  }
+
+  const dispatch = (async () => {
+    try {
+      lastDispatchedSignature = signature;
+      lastDispatchedAt = Date.now();
+
+      // Kirim satu kali melalui backend proxy Express (bebas CORS, single-flight ke Fonnte)
+      const response = await axios.post("/api/notify-wa", {
+        message: message,
+        force: force
+      });
+
+      console.log("[WA NOTIF CLIENT] Berhasil terkirim via server proxy:", response.data);
+      return response.data;
+    } catch (err: any) {
+      const errMsg = err?.response?.data?.error || err?.message || String(err);
+      console.warn("[WA NOTIF CLIENT] Gagal mengirim pesan notifikasi WA:", errMsg);
+      return { success: false, error: errMsg };
+    } finally {
+      inFlightSendPromise = null;
+    }
+  })();
+
+  inFlightSendPromise = dispatch;
+  return dispatch;
 }

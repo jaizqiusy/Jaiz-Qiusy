@@ -115,7 +115,12 @@ export function clearAllAppCache(): void {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith("rendemen_")) {
+      if (
+        key && 
+        key.startsWith("rendemen_") && 
+        !key.startsWith("rendemen_wa_sent_") && 
+        key !== "rendemen_wa_init_history"
+      ) {
         keysToRemove.push(key);
       }
     }
