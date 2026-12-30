@@ -88,7 +88,7 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
   const machines = [
     "ALL",
     "BS 1", "BS 2", "BS 3", "BS 4", "BS 5", "BS 6", "BS 7", "BS 8",
-    "PONI A", "PONI B", "BREAK"
+    "PONI A", "PONI B"
   ];
 
   // Format YYYY-MM-DD -> DD/MM/YYYY for display matching the mockup
@@ -232,22 +232,56 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
           </div>
         </div>
 
-        {/* Machine Filter Chips */}
-        <div className="flex gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-          {machines.map(m => (
-            <button
-              key={m}
-              onClick={() => setSelectedMachine(m)}
-              className={cn(
-                "px-4 py-2 rounded-xl text-[11px] font-black whitespace-nowrap transition-all border shrink-0",
-                selectedMachine === m 
-                  ? "bg-[#0B132B] text-white border-[#0B132B] shadow-[0_4px_12px_rgba(11,19,43,0.22)]" 
-                  : "bg-white/85 backdrop-blur-md text-slate-700 border-white/80 shadow-[0_4px_12px_rgba(15,23,42,0.1)] hover:bg-white hover:text-slate-900"
-              )}
-            >
-              {m}
-            </button>
-          ))}
+        {/* Machine Filter Chips - All machines fit in 1 screen with responsive sizing */}
+        <div className="flex items-center justify-between w-full gap-0.5 sm:gap-1 overflow-x-hidden pb-0.5">
+          {machines.map((m, idx) => {
+            // Apply exact CSS from focus-mode metadata for button 1 and button 2
+            let buttonStyle: React.CSSProperties = {
+              height: "22.78px",
+              fontSize: "7px",
+            };
+
+            if (idx === 0) {
+              // CSS selector 1: button:nth-of-type(1)
+              buttonStyle = {
+                width: "35.69px",
+                height: "22.78px",
+                textAlign: "center",
+                fontSize: "7px",
+                flexShrink: 0,
+              };
+            } else if (idx === 1) {
+              // CSS selector 3: button:nth-of-type(2)
+              buttonStyle = {
+                width: "33.38px",
+                height: "22.78px",
+                textAlign: "justify",
+                fontSize: "7px",
+                textDecorationLine: "line-through",
+                flexShrink: 0,
+              };
+            }
+
+            return (
+              <button
+                key={m}
+                onClick={() => setSelectedMachine(m)}
+                style={buttonStyle}
+                className={cn(
+                  "rounded-md font-black tracking-tighter uppercase transition-all border flex items-center justify-center p-0 leading-none",
+                  idx > 1 ? "flex-1 min-w-0" : "",
+                  selectedMachine === m 
+                    ? "bg-[#0B132B] text-white border-[#0B132B] shadow-[0_2px_6px_rgba(11,19,43,0.2)]" 
+                    : "bg-white/85 backdrop-blur-md text-slate-700 border-white/80 shadow-[0_2px_6px_rgba(15,23,42,0.06)] hover:bg-white hover:text-slate-900"
+                )}
+                title={m}
+              >
+                <span className="truncate px-0.5 pointer-events-none">
+                  {m}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Primary WhatsApp Notification Button - Hanya muncul ketika rendemen semua mesin pada beranda utama sudah ada datanya */}
@@ -262,8 +296,13 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
               <button 
                 onClick={handleSendWA}
                 disabled={isSendingWA}
+                style={{
+                  height: "33px",
+                  width: "420.84px",
+                  maxWidth: "100%",
+                }}
                 className={cn(
-                  "w-full py-3.5 px-4 text-white rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(34,197,94,0.3)] active:scale-[0.98] cursor-pointer",
+                  "w-full max-w-[420.84px] h-[33px] py-1 px-4 text-white rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(34,197,94,0.3)] active:scale-[0.98] cursor-pointer",
                   isAlreadySent
                     ? "bg-gradient-to-r from-[#16A34A] to-[#0D9488] hover:from-[#15803D] hover:to-[#0F766E]"
                     : "bg-gradient-to-r from-[#22C55E] to-[#16A34A] hover:from-[#16A34A] hover:to-[#15803D]"
@@ -275,9 +314,9 @@ export default function Dashboard({ history, filteredHistory, selectedDate, onDa
                 }
               >
                 {isAlreadySent ? (
-                  <CheckCircle size={16} strokeWidth={2.4} className="text-white" />
+                  <CheckCircle size={16} strokeWidth={2.4} className="text-white shrink-0" />
                 ) : (
-                  <Send size={16} strokeWidth={2.4} className={cn(isSendingWA ? "animate-bounce" : "")} />
+                  <Send size={16} strokeWidth={2.4} className={cn("shrink-0", isSendingWA ? "animate-bounce" : "")} />
                 )}
                 <span>
                   {isSendingWA 
